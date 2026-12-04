@@ -2,14 +2,23 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNo
 import { Outlet, useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   api,
+  type CreateDeliverablePayload,
+  type CreateMilestonePayload,
+  type Deliverable,
   type Employee,
   type ManagementReportPayload,
+  type Milestone,
+  type MilestonesSummary,
+  type MonitoringSummary,
   type Overview,
   type PlanJob,
+  type ProjectAlert,
   type ProjectListItem,
   type ScheduledTask,
   type SessionSummary,
   type TaskRow,
+  type UpdateDeliverablePayload,
+  type UpdateMilestonePayload,
 } from '../api'
 import { Banner } from '../components/ui/Banner'
 import { ErrorState } from '../components/ui/ErrorState'
@@ -83,6 +92,11 @@ export function WorkspaceProvider({ children }: { children?: ReactNode }) {
   const [employees, setEmployees] = useState<Employee[]>([])
   const [schedule, setSchedule] = useState<ScheduledTask[]>([])
   const [report, setReport] = useState<ManagementReportPayload | null>(null)
+  const [alerts, setAlerts] = useState<ProjectAlert[]>([])
+  const [alertSummary, setAlertSummary] = useState<MonitoringSummary | null>(null)
+  const [milestones, setMilestones] = useState<Milestone[]>([])
+  const [deliverables, setDeliverables] = useState<Deliverable[]>([])
+  const [milestoneSummary, setMilestoneSummary] = useState<MilestonesSummary | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [actionError, setActionError] = useState('')
@@ -106,6 +120,8 @@ export function WorkspaceProvider({ children }: { children?: ReactNode }) {
   const [progressPercent, setProgressPercent] = useState(0)
   const [taskStatus, setTaskStatus] = useState('in_progress')
   const [actualHours, setActualHours] = useState('')
+  const [progressComment, setProgressComment] = useState('')
+  const [progressBlockers, setProgressBlockers] = useState('')
   const [delayHours, setDelayHours] = useState('4')
   const [delayReason, setDelayReason] = useState('')
   const [delayWeeks, setDelayWeeks] = useState('1')
@@ -161,6 +177,11 @@ export function WorkspaceProvider({ children }: { children?: ReactNode }) {
     setTasks([])
     setSchedule([])
     setReport(null)
+    setAlerts([])
+    setAlertSummary(null)
+    setMilestones([])
+    setDeliverables([])
+    setMilestoneSummary(null)
     setSelectedTaskId(null)
   }, [])
 
@@ -242,11 +263,13 @@ export function WorkspaceProvider({ children }: { children?: ReactNode }) {
           clearSessionData()
           return
         }
-        const [overviewPayload, taskPayload, schedulePayload, reportPayload] = await Promise.all([
+        const [overviewPayload, taskPayload, schedulePayload, reportPayload, monitorPayload, milestonesPayload] = await Promise.all([
           api.overview(nextName),
           api.tasks(nextName),
           api.schedule(nextName),
           api.report(nextName),
+          api.monitor(nextName),
+          api.milestones(nextName),
         ])
         if (cancelled) return
         setSessionName(nextName)
@@ -254,6 +277,11 @@ export function WorkspaceProvider({ children }: { children?: ReactNode }) {
         setTasks(taskPayload.tasks)
         setSchedule(schedulePayload.scheduled_tasks ?? [])
         setReport(reportPayload)
+        setAlerts(monitorPayload.alerts ?? [])
+        setAlertSummary(monitorPayload.summary ?? null)
+        setMilestones(milestonesPayload.milestones ?? [])
+        setDeliverables(milestonesPayload.deliverables ?? [])
+        setMilestoneSummary(milestonesPayload.summary ?? null)
         setSelectedTaskId(null)
       } catch (err) {
         if (!cancelled) {
@@ -324,7 +352,9 @@ export function WorkspaceProvider({ children }: { children?: ReactNode }) {
     setSelectedTaskId(task.task_id)
     setTaskStatus(task.status)
     setProgressPercent(task.progress_percent)
-    setActualHours(String(task.actual_hours_spent || ''))
+    setActualHours(String(task.actual_hours_spent ?? 0))
+    setProgressComment(task.comment ?? '')
+    setProgressBlockers((task.blockers ?? []).join('\n'))
     setReassignId(task.employee_id || employees[0]?.employee_id || '')
   }, [employees])
 
@@ -332,18 +362,25 @@ export function WorkspaceProvider({ children }: { children?: ReactNode }) {
 
   async function refreshSession() {
     if (!sessionName) return
-    const [overviewPayload, taskPayload, schedulePayload, reportPayload, employeesPayload] = await Promise.all([
+    const [overviewPayload, taskPayload, schedulePayload, reportPayload, employeesPayload, monitorPayload, milestonesPayload] = await Promise.all([
       api.overview(sessionName),
       api.tasks(sessionName),
       api.schedule(sessionName),
       api.report(sessionName),
       api.employees(projectId ?? undefined),
+      api.monitor(sessionName),
+      api.milestones(sessionName),
     ])
     setOverview(overviewPayload)
     setTasks(taskPayload.tasks)
     setSchedule(schedulePayload.scheduled_tasks ?? [])
     setReport(reportPayload)
     setEmployees(employeesPayload.employees)
+    setAlerts(monitorPayload.alerts ?? [])
+    setAlertSummary(monitorPayload.summary ?? null)
+    setMilestones(milestonesPayload.milestones ?? [])
+    setDeliverables(milestonesPayload.deliverables ?? [])
+    setMilestoneSummary(milestonesPayload.summary ?? null)
   }
 
   async function startPlan(event: FormEvent) {
@@ -388,11 +425,17 @@ export function WorkspaceProvider({ children }: { children?: ReactNode }) {
     event.preventDefault()
     if (!sessionName || !selectedTask) return
     setActionError('')
+    const blockers = progressBlockers
+      .split(/[\n,]/)
+      .map((item) => item.trim())
+      .filter(Boolean)
     try {
       await api.updateProgress(sessionName, selectedTask.task_id, {
         status: taskStatus,
         progress_percent: Number(progressPercent),
-        actual_hours_spent: actualHours === '' ? undefined : Number(actualHours),
+        actual_hours_spent: actualHours === '' ? 0 : Number(actualHours),
+        comment: progressComment.trim(),
+        blockers,
       })
       await refreshSession()
       toast({ title: 'Progress saved', tone: 'success' })
@@ -482,6 +525,111 @@ export function WorkspaceProvider({ children }: { children?: ReactNode }) {
     }
   }
 
+  async function runMonitoring() {
+    if (!sessionName) return
+    setActionError('')
+    try {
+      const monitorPayload = await api.monitor(sessionName)
+      setAlerts(monitorPayload.alerts ?? [])
+      setAlertSummary(monitorPayload.summary ?? null)
+      toast({ title: 'Monitoring check complete', tone: 'success' })
+    } catch (err) {
+      setActionError(errorMessage(err, 'Could not run project monitoring'))
+    }
+  }
+
+  async function acknowledgeAlert(alertId: string) {
+    if (!sessionName || !alertId) return
+    setActionError('')
+    try {
+      await api.acknowledgeAlert(sessionName, alertId)
+      const alertsPayload = await api.alerts(sessionName)
+      setAlerts(alertsPayload.alerts ?? [])
+      setAlertSummary(alertsPayload.summary ?? null)
+      toast({ title: 'Alert acknowledged', tone: 'success' })
+    } catch (err) {
+      setActionError(errorMessage(err, 'Could not acknowledge alert'))
+    }
+  }
+
+  async function createMilestone(payload: CreateMilestonePayload) {
+    if (!sessionName) return
+    setActionError('')
+    try {
+      await api.createMilestone(sessionName, payload)
+      await refreshSession()
+      toast({ title: 'Milestone created', tone: 'success' })
+    } catch (err) {
+      setActionError(errorMessage(err, 'Could not create milestone'))
+      throw err
+    }
+  }
+
+  async function updateMilestone(milestoneId: string, payload: UpdateMilestonePayload) {
+    if (!sessionName || !milestoneId) return
+    setActionError('')
+    try {
+      await api.updateMilestone(sessionName, milestoneId, payload)
+      await refreshSession()
+      toast({ title: 'Milestone updated', tone: 'success' })
+    } catch (err) {
+      setActionError(errorMessage(err, 'Could not update milestone'))
+      throw err
+    }
+  }
+
+  async function deleteMilestone(milestoneId: string) {
+    if (!sessionName || !milestoneId) return
+    setActionError('')
+    try {
+      await api.deleteMilestone(sessionName, milestoneId)
+      await refreshSession()
+      toast({ title: 'Milestone deleted', tone: 'success' })
+    } catch (err) {
+      setActionError(errorMessage(err, 'Could not delete milestone'))
+      throw err
+    }
+  }
+
+  async function createDeliverable(payload: CreateDeliverablePayload) {
+    if (!sessionName) return
+    setActionError('')
+    try {
+      await api.createDeliverable(sessionName, payload)
+      await refreshSession()
+      toast({ title: 'Deliverable created', tone: 'success' })
+    } catch (err) {
+      setActionError(errorMessage(err, 'Could not create deliverable'))
+      throw err
+    }
+  }
+
+  async function updateDeliverable(deliverableId: string, payload: UpdateDeliverablePayload) {
+    if (!sessionName || !deliverableId) return
+    setActionError('')
+    try {
+      await api.updateDeliverable(sessionName, deliverableId, payload)
+      await refreshSession()
+      toast({ title: 'Deliverable updated', tone: 'success' })
+    } catch (err) {
+      setActionError(errorMessage(err, 'Could not update deliverable'))
+      throw err
+    }
+  }
+
+  async function deleteDeliverable(deliverableId: string) {
+    if (!sessionName || !deliverableId) return
+    setActionError('')
+    try {
+      await api.deleteDeliverable(sessionName, deliverableId)
+      await refreshSession()
+      toast({ title: 'Deliverable deleted', tone: 'success' })
+    } catch (err) {
+      setActionError(errorMessage(err, 'Could not delete deliverable'))
+      throw err
+    }
+  }
+
   const onAssistant = location.pathname.endsWith('/assistant')
   const value = {
     projectId,
@@ -493,6 +641,11 @@ export function WorkspaceProvider({ children }: { children?: ReactNode }) {
     employees,
     schedule,
     report,
+    alerts,
+    alertSummary,
+    milestones,
+    deliverables,
+    milestoneSummary,
     planDescription,
     planSessionName,
     planJob,
@@ -505,6 +658,8 @@ export function WorkspaceProvider({ children }: { children?: ReactNode }) {
     progressPercent,
     taskStatus,
     actualHours,
+    progressComment,
+    progressBlockers,
     delayHours,
     delayReason,
     delayWeeks,
@@ -519,6 +674,8 @@ export function WorkspaceProvider({ children }: { children?: ReactNode }) {
     setProgressPercent,
     setTaskStatus,
     setActualHours,
+    setProgressComment,
+    setProgressBlockers,
     setDelayHours,
     setDelayReason,
     setDelayWeeks,
@@ -534,6 +691,14 @@ export function WorkspaceProvider({ children }: { children?: ReactNode }) {
     saveReassign,
     addCollaborator,
     removeCollaborator,
+    runMonitoring,
+    acknowledgeAlert,
+    createMilestone,
+    updateMilestone,
+    deleteMilestone,
+    createDeliverable,
+    updateDeliverable,
+    deleteDeliverable,
     actionError,
     setActionError,
   }

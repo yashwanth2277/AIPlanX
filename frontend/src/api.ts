@@ -49,6 +49,7 @@ export type Overview = {
     pending: number
     blocked: number
     at_risk: number
+    actual_hours_spent?: number
   }
   health: {
     score: number
@@ -57,6 +58,50 @@ export type Overview = {
     delivery: number
     resources: number
   }
+  schedule_summary?: {
+    completion_week: number | null
+    scheduled_task_count: number
+    unscheduled_task_count: number
+    delayed_task_count: number
+    total_delay_hours: number
+    upcoming_tasks: {
+      task_id: number
+      title: string
+      owner: string
+      start_week: number
+      completion_week: number
+      status: string
+      progress: number
+    }[]
+    delayed_tasks: {
+      task_id: number
+      title: string
+      owner: string
+      delay_hours: number
+      actual_hours_spent: number
+      estimated_hours: number
+      due: string
+    }[]
+  }
+  team_workload?: {
+    members: {
+      employee_id: string
+      employee_name: string
+      role: string
+      is_project_member: boolean
+      assigned_tasks: number
+      scheduled_hours: number
+      capacity_hours: number
+      utilization_percent: number | null
+      overloaded: boolean
+      overloaded_weeks: number[]
+    }[]
+    overloaded_count: number
+    imbalance_detected: boolean
+    imbalance_detail: string | null
+  }
+  monitoring?: MonitoringSummary
+  milestones_summary?: MilestonesSummary
   chart: { week: string; planned: number; actual: number }[]
   priority_tasks: {
     id: string
@@ -69,6 +114,11 @@ export type Overview = {
     progress: number
     due: string
     priority: string
+    estimated_hours?: number
+    actual_hours_spent?: number
+    delay_hours?: number
+    start_week?: number | null
+    completion_week?: number | null
   }[]
   activities: { title: string; detail: string; time: string; color: string }[]
   team_size: number
@@ -92,6 +142,11 @@ export type TaskRow = {
   status_label: string
   progress_percent: number
   actual_hours_spent: number
+  completed_work?: string
+  remaining_work?: string
+  blockers?: string[]
+  comment?: string
+  updated_at?: string | null
   owner: string
   employee_id: string | null
   initials: string
@@ -190,6 +245,7 @@ export type ManagementReportPayload = {
       in_progress_tasks: number
       blocked_tasks: number
       completed_tasks: number
+      overall_progress_percent?: number
     }
     task_delays: { task_id: number; task_title: string; delay_hours: number; reason: string }[]
     revised_completion_week: number | null
@@ -208,6 +264,43 @@ export type ManagementReportPayload = {
     recommendations?: { summary: string; recommendations: { title: string; description: string; priority: string }[] }
     schedule?: { total_duration_days: number; critical_path: number[] }
   } | null
+}
+
+export type ProjectAlert = {
+  alert_id: string
+  alert_key: string
+  project_id: number | null
+  session_name: string
+  alert_type: string
+  severity: 'low' | 'medium' | 'high' | 'critical' | string
+  title: string
+  description: string
+  task_id: number | null
+  task_title: string | null
+  employee_id: string | null
+  employee_name: string | null
+  status: 'active' | 'acknowledged' | 'resolved' | string
+  detected_at: string
+  last_seen_at: string
+  acknowledged_at: string | null
+  resolved_at: string | null
+  occurrence_count: number
+}
+
+export type MonitoringSummary = {
+  total_alerts: number
+  active: number
+  acknowledged: number
+  resolved: number
+  by_severity: Record<string, number>
+}
+
+export type MonitoringResponse = {
+  session_name: string
+  project_id: number | null
+  evaluated_at?: string
+  summary: MonitoringSummary
+  alerts: ProjectAlert[]
 }
 
 export type PlanJob = {
@@ -250,6 +343,122 @@ export type UpdateProjectPayload = {
   name?: string
   description?: string
   summary?: string
+}
+
+export type MilestoneStatus = 'upcoming' | 'in_progress' | 'completed'
+
+export type DeliverableStatus = 'pending' | 'in_progress' | 'submitted' | 'accepted'
+
+export type LinkedTaskPreview = {
+  task_id: number
+  title: string
+  status: string
+  progress_percent: number
+}
+
+export type Milestone = {
+  milestone_id: string
+  title: string
+  description: string
+  target_week: number | null
+  target_date: string | null
+  linked_task_ids: number[]
+  linked_tasks: LinkedTaskPreview[]
+  completed_task_count: number
+  total_linked_tasks: number
+  progress_percent: number
+  deliverable_count: number
+  status: MilestoneStatus
+  completed_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type Deliverable = {
+  deliverable_id: string
+  title: string
+  description: string
+  category: string
+  milestone_id: string | null
+  milestone_title: string | null
+  linked_task_ids: number[]
+  linked_tasks: LinkedTaskPreview[]
+  due_week: number | null
+  due_date: string | null
+  status: DeliverableStatus
+  submitted_at: string | null
+  accepted_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type MilestonesSummary = {
+  milestones: {
+    total: number
+    upcoming: number
+    in_progress: number
+    completed: number
+  }
+  deliverables: {
+    total: number
+    pending: number
+    in_progress: number
+    submitted: number
+    accepted: number
+  }
+  next_milestone: Milestone | null
+}
+
+export type MilestonesResponse = {
+  session_name: string
+  milestones: Milestone[]
+  deliverables: Deliverable[]
+  summary: MilestonesSummary
+}
+
+export type CreateMilestonePayload = {
+  title: string
+  description?: string
+  target_week?: number | null
+  target_date?: string | null
+  linked_task_ids?: number[]
+  status?: MilestoneStatus | null
+}
+
+export type UpdateMilestonePayload = {
+  title?: string
+  description?: string
+  target_week?: number | null
+  clear_target_week?: boolean
+  target_date?: string | null
+  clear_target_date?: boolean
+  linked_task_ids?: number[]
+  status?: MilestoneStatus
+}
+
+export type CreateDeliverablePayload = {
+  title: string
+  description?: string
+  category?: string
+  milestone_id?: string | null
+  linked_task_ids?: number[]
+  due_week?: number | null
+  due_date?: string | null
+  status?: DeliverableStatus
+}
+
+export type UpdateDeliverablePayload = {
+  title?: string
+  description?: string
+  category?: string
+  milestone_id?: string | null
+  clear_milestone?: boolean
+  linked_task_ids?: number[]
+  due_week?: number | null
+  clear_due_week?: boolean
+  due_date?: string | null
+  clear_due_date?: boolean
+  status?: DeliverableStatus
 }
 
 export const api = {
@@ -304,6 +513,66 @@ export const api = {
       method: 'DELETE',
     }),
   report: (name: string) => request<ManagementReportPayload>(`/api/sessions/${name}/report`),
+  alerts: (name: string, status?: string) =>
+    request<MonitoringResponse>(
+      status ? `/api/sessions/${name}/alerts?status=${encodeURIComponent(status)}` : `/api/sessions/${name}/alerts`,
+    ),
+  monitor: (name: string, body?: { current_week?: number; stall_threshold_hours?: number }) =>
+    request<MonitoringResponse>(`/api/sessions/${name}/monitor`, {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  acknowledgeAlert: (name: string, alertId: string) =>
+    request<{ alert: ProjectAlert; summary: MonitoringSummary }>(
+      `/api/sessions/${name}/alerts/${encodeURIComponent(alertId)}/acknowledge`,
+      { method: 'POST' },
+    ),
+
+  milestones: (name: string) =>
+    request<MilestonesResponse>(`/api/sessions/${name}/milestones`),
+  createMilestone: (name: string, body: CreateMilestonePayload) =>
+    request<{ milestone: Milestone; summary: MilestonesSummary }>(
+      `/api/sessions/${name}/milestones`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  updateMilestone: (name: string, milestoneId: string, body: UpdateMilestonePayload) =>
+    request<{ milestone: Milestone; summary: MilestonesSummary }>(
+      `/api/sessions/${name}/milestones/${encodeURIComponent(milestoneId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      },
+    ),
+  deleteMilestone: (name: string, milestoneId: string) =>
+    request<void>(
+      `/api/sessions/${name}/milestones/${encodeURIComponent(milestoneId)}`,
+      { method: 'DELETE' },
+    ),
+
+  createDeliverable: (name: string, body: CreateDeliverablePayload) =>
+    request<{ deliverable: Deliverable; summary: MilestonesSummary }>(
+      `/api/sessions/${name}/deliverables`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  updateDeliverable: (name: string, deliverableId: string, body: UpdateDeliverablePayload) =>
+    request<{ deliverable: Deliverable; summary: MilestonesSummary }>(
+      `/api/sessions/${name}/deliverables/${encodeURIComponent(deliverableId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      },
+    ),
+  deleteDeliverable: (name: string, deliverableId: string) =>
+    request<void>(
+      `/api/sessions/${name}/deliverables/${encodeURIComponent(deliverableId)}`,
+      { method: 'DELETE' },
+    ),
 
   updateProgress: (
     name: string,

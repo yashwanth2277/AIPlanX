@@ -10,6 +10,7 @@ from agents.resource_allocator import allocate_resources
 from agents.progress_tracker import track_project_progress
 from agents.recommendation_agent import generate_recommendations
 from agents.report_generator import generate_final_report
+from utils.plan_validator import validate_final_report
 
 
 def planner_node(state: ProjectWorkflowState) -> dict:
@@ -87,8 +88,9 @@ def recommendation_node(state: ProjectWorkflowState) -> dict:
     return {"recommendations": recommendations}
 
 def final_report_node(state: ProjectWorkflowState) -> dict:
-    """Assemble the outputs into one final project report."""
+    """Assemble and validate the outputs into one final project report."""
     report = generate_final_report(state)
+    validate_final_report(report, require_breakdowns=True)
 
     return {"final_report": report}
 

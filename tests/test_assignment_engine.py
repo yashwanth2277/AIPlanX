@@ -97,9 +97,24 @@ def test_does_not_exceed_weekly_capacity():
         [employee],
     )
 
-    assert len(report.assignments) == 1
+    # Authoritative multi-week scheduling rolls Task 2 across Week 1 and Week 2
+    # while never exceeding Week 1 remaining capacity (24h).
+    assert len(report.assignments) == 2
+    assert len(report.unassigned_tasks) == 0
+    assert [assignment.task_id for assignment in report.assignments] == [1, 2]
+
+
+def test_leaves_task_unassigned_when_no_employee_meets_skill_threshold():
+    employee = make_employee(skills=["Figma"])
+
+    report = assign_tasks(
+        make_plan([make_task(task_id=1, skills=["Python", "FastAPI"])]),
+        [employee],
+    )
+
+    assert len(report.assignments) == 0
     assert len(report.unassigned_tasks) == 1
-    assert report.assignments[0].task_id == 1
+    assert report.unassigned_tasks[0].task_id == 1
 
 
 def test_employee_can_receive_multiple_tasks_within_capacity():

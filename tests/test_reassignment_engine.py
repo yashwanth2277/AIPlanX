@@ -232,3 +232,265 @@ def test_reassignment_rejects_blank_reason(setup_data):
             new_employee_id="E2",
             reason="  ",
         )
+
+
+def test_multi_week_reassignment_succeeds_with_work_schedule():
+    from schemas.work_schedule import ScheduledTask, WeeklyAllocation, WorkSchedule
+    from utils.work_scheduler import schedule_and_assign_tasks
+
+    plan = ProjectPlan(
+        project_name="MultiWeekDemo",
+        project_summary="Multi-week task reassignment",
+        total_estimated_hours=55,
+        tasks=[
+            {
+                "task_id": 1,
+                "title": "Build Core Engine",
+                "description": "Large task spanning two weeks",
+                "required_skills": ["Python"],
+                "estimated_hours": 55,
+                "priority": "High",
+                "dependencies": [],
+            }
+        ],
+    )
+    roster = EmployeeRoster(
+        employees=[
+            Employee(
+                employee_id="E1",
+                employee_name="Alice",
+                role="Backend Developer",
+                skills=["Python"],
+                experience=4,
+                current_workload_percent=25,
+                weekly_capacity_hours=40,
+            ),
+            Employee(
+                employee_id="E2",
+                employee_name="Bob",
+                role="Backend Developer",
+                skills=["Python"],
+                experience=3,
+                current_workload_percent=25,  # 30h in Week 1, 40h in Week 2
+                weekly_capacity_hours=40,
+            ),
+        ]
+    )
+
+    schedule, report = schedule_and_assign_tasks(plan, roster.employees)
+    assert len(schedule.scheduled_tasks) == 1
+    assert schedule.scheduled_tasks[0].employee_id == "E1"
+    assert schedule.scheduled_tasks[0].start_week == 1
+    assert schedule.scheduled_tasks[0].completion_week == 2
+
+    state = ProjectManagementState(
+        plan=plan,
+        task_progress=[TaskProgress(task_id=1)],
+        assignments=report.assignments,
+    )
+
+    # Without work_schedule, 55h > 30h single-week capacity is rejected (legacy fallback).
+    with pytest.raises(ValueError, match="Insufficient weekly capacity"):
+        reassign_task(
+            state,
+            roster,
+            task_id=1,
+            new_employee_id="E2",
+            reason="Legacy call without schedule",
+        )
+
+    # With work_schedule, 30h (Week 1) + 25h (Week 2) fits Bob's capacity.
+    updated = reassign_task(
+        state,
+        roster,
+        task_id=1,
+        new_employee_id="E2",
+        reason="Move multi-week work to Bob",
+        work_schedule=schedule,
+    )
+
+    assert updated.assignments[0].employee_id == "E2"
+    assert updated.assignments[0].employee_name == "Bob"
+    assert updated.assignment_changes[-1].previous_employee_id == "E1"
+    assert updated.assignment_changes[-1].new_employee_id == "E2"
+
+
+def test_multi_week_reassignment_rejects_insufficient_capacity_in_required_week():
+    from schemas.work_schedule import ScheduledTask, WeeklyAllocation, WorkSchedule
+
+    plan = ProjectPlan(
+        project_name="Week2Conflict",
+        project_summary="Week 2 conflict test",
+        total_estimated_hours=70,
+        tasks=[
+            {
+                "task_id": 1,
+                "title": "Long Feature",
+                "description": "Needs 25h in Week 1 and 30h in Week 2",
+                "required_skills": ["Python"],
+                "estimated_hours": 55,
+                "priority": "High",
+                "dependencies": [],
+            },
+            {
+                "task_id": 2,
+                "title": "Existing Bob Task",
+                "description": "Consumes 15h of Bob's Week 2 capacity",
+                "required_skills": ["Python"],
+                "estimated_hours": 15,
+                "priority": "Medium",
+                "dependencies": [],
+            },
+        ],
+    )
+    roster = EmployeeRoster(
+        employees=[
+            Employee(
+                employee_id="E1",
+                employee_name="Alice",
+                role="Developer",
+                skills=["Python"],
+                experience=4,
+                current_workload_percent=0,
+                weekly_capacity_hours=40,
+            ),
+            Employee(
+                employee_id="E2",
+                employee_name="Bob",
+                role="Developer",
+                skills=["Python"],
+                experience=4,
+                current_workload_percent=0,
+                weekly_capacity_hours=40,
+            ),
+        ]
+    )
+    state = ProjectManagementState(
+        plan=plan,
+        task_progress=[TaskProgress(task_id=1), TaskProgress(task_id=2)],
+        assignments=[
+            TaskAssignment(
+                task_id=1,
+                task_title="Long Feature",
+                employee_id="E1",
+                employee_name="Alice",
+                match_score=0.9,
+                assignment_reason="Initial",
+            ),
+            TaskAssignment(
+                task_id=2,
+                task_title="Existing Bob Task",
+                employee_id="E2",
+                employee_name="Bob",
+                match_score=0.9,
+                assignment_reason="Initial",
+            ),
+        ],
+    )
+    schedule = WorkSchedule(
+        scheduled_tasks=[
+            ScheduledTask(
+                task_id=1,
+                task_title="Long Feature",
+                employee_id="E1",
+                employee_name="Alice",
+                total_estimated_hours=55,
+                weekly_allocations=[
+                    WeeklyAllocation(week=1, allocated_hours=25),
+                    WeeklyAllocation(week=2, allocated_hours=30),
+                ],
+                start_week=1,
+                completion_week=2,
+                assignment_reason="Initial",
+            ),
+            ScheduledTask(
+                task_id=2,
+                task_title="Existing Bob Task",
+                employee_id="E2",
+                employee_name="Bob",
+                total_estimated_hours=15,
+                weekly_allocations=[WeeklyAllocation(week=2, allocated_hours=15)],
+                start_week=2,
+                completion_week=2,
+                assignment_reason="Initial",
+            ),
+        ]
+    )
+
+    with pytest.raises(ValueError, match="insufficient capacity in week 2"):
+        reassign_task(
+            state,
+            roster,
+            task_id=1,
+            new_employee_id="E2",
+            reason="Should fail due to Week 2 conflict",
+            work_schedule=schedule,
+        )
+
+
+def test_unscheduled_task_keeps_legacy_single_week_fallback():
+    from schemas.work_schedule import WorkSchedule
+
+    plan = ProjectPlan(
+        project_name="UnscheduledFallback",
+        project_summary="Unscheduled task keeps legacy fallback check",
+        total_estimated_hours=50,
+        tasks=[
+            {
+                "task_id": 1,
+                "title": "Unscheduled Large Task",
+                "description": "Not in schedule",
+                "required_skills": ["Python"],
+                "estimated_hours": 50,
+                "priority": "High",
+                "dependencies": [],
+            }
+        ],
+    )
+    roster = EmployeeRoster(
+        employees=[
+            Employee(
+                employee_id="E1",
+                employee_name="Alice",
+                role="Developer",
+                skills=["Python"],
+                experience=3,
+                current_workload_percent=0,
+                weekly_capacity_hours=40,
+            ),
+            Employee(
+                employee_id="E2",
+                employee_name="Bob",
+                role="Developer",
+                skills=["Python"],
+                experience=3,
+                current_workload_percent=0,
+                weekly_capacity_hours=40,
+            ),
+        ]
+    )
+    state = ProjectManagementState(
+        plan=plan,
+        task_progress=[TaskProgress(task_id=1)],
+        assignments=[
+            TaskAssignment(
+                task_id=1,
+                task_title="Unscheduled Large Task",
+                employee_id="E1",
+                employee_name="Alice",
+                match_score=0.9,
+                assignment_reason="Manual",
+            )
+        ],
+    )
+    empty_schedule = WorkSchedule(scheduled_tasks=[], unscheduled_tasks=[{"task_id": 1, "reason": "Unscheduled"}])
+
+    with pytest.raises(ValueError, match="Insufficient weekly capacity"):
+        reassign_task(
+            state,
+            roster,
+            task_id=1,
+            new_employee_id="E2",
+            reason="Should apply legacy check for unscheduled task",
+            work_schedule=empty_schedule,
+        )

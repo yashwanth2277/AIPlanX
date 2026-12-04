@@ -1,10 +1,54 @@
 from schemas.assignment import TaskAssignment
-from schemas.employee import EmployeeRoster
+from schemas.employee import Employee, EmployeeRoster
 from schemas.project_management import (
     AssignmentChange,
     ProjectManagementState,
 )
+from schemas.work_schedule import ScheduledTask, WorkSchedule
 from utils.skill_matcher import check_skill_match_details
+
+
+def _validate_scheduled_capacity(
+    task_id: int,
+    new_employee: Employee,
+    scheduled_task: ScheduledTask,
+    work_schedule: WorkSchedule,
+) -> None:
+    """Validate that new_employee has capacity in every week of scheduled_task."""
+    weekly_hours: dict[tuple[str, int], float] = {}
+    for scheduled in work_schedule.scheduled_tasks:
+        if (
+            scheduled.task_id == task_id
+            and scheduled.employee_id == scheduled_task.employee_id
+        ):
+            continue
+
+        for allocation in scheduled.weekly_allocations:
+            key = (scheduled.employee_id, allocation.week)
+            weekly_hours[key] = (
+                weekly_hours.get(key, 0.0) + allocation.allocated_hours
+            )
+
+    for allocation in scheduled_task.weekly_allocations:
+        week = allocation.week
+        already_allocated = weekly_hours.get(
+            (new_employee.employee_id, week),
+            0.0,
+        )
+
+        available_capacity = new_employee.weekly_capacity_hours
+        if week == 1:
+            available_capacity *= 1 - new_employee.current_workload_percent / 100
+
+        proposed_total = already_allocated + allocation.allocated_hours
+        if proposed_total > available_capacity + 1e-6:
+            raise ValueError(
+                f"Cannot reassign task {task_id} to "
+                f"{new_employee.employee_name}: insufficient capacity "
+                f"in week {week}. Required scheduled hours: "
+                f"{proposed_total:.2f}; available capacity: "
+                f"{available_capacity:.2f}."
+            )
 
 
 def reassign_task(
@@ -14,6 +58,7 @@ def reassign_task(
     new_employee_id: str,
     reason: str,
     previous_employee_id: str | None = None,
+    work_schedule: WorkSchedule | None = None,
 ) -> ProjectManagementState:
     """Reassign a task after validating skills (>= 50% match) and available capacity."""
 
@@ -88,18 +133,47 @@ def reassign_task(
             f"required skills ({ratio*100:.0f}%); at least 50% match is required"
         )
 
-    # Check remaining weekly capacity using the employee's current workload.
-    available_hours = (
-        new_employee.weekly_capacity_hours
-        * (1 - new_employee.current_workload_percent / 100)
-    )
-
-    if task.estimated_hours > available_hours:
-        raise ValueError(
-            f"Insufficient weekly capacity: task requires "
-            f"{task.estimated_hours} hours, but employee has "
-            f"{available_hours:.2f} hours available"
+    scheduled_task = None
+    if work_schedule is not None:
+        scheduled_task = next(
+            (
+                item
+                for item in work_schedule.scheduled_tasks
+                if item.task_id == task_id
+                and item.employee_id == current_assignment.employee_id
+            ),
+            None,
         )
+        if scheduled_task is None:
+            scheduled_task = next(
+                (
+                    item
+                    for item in work_schedule.scheduled_tasks
+                    if item.task_id == task_id
+                ),
+                None,
+            )
+
+    if scheduled_task is not None and work_schedule is not None:
+        _validate_scheduled_capacity(
+            task_id=task_id,
+            new_employee=new_employee,
+            scheduled_task=scheduled_task,
+            work_schedule=work_schedule,
+        )
+    else:
+        # Legacy/unscheduled fallback: check remaining weekly capacity using current workload.
+        available_hours = (
+            new_employee.weekly_capacity_hours
+            * (1 - new_employee.current_workload_percent / 100)
+        )
+
+        if task.estimated_hours > available_hours:
+            raise ValueError(
+                f"Insufficient weekly capacity: task requires "
+                f"{task.estimated_hours} hours, but employee has "
+                f"{available_hours:.2f} hours available"
+            )
 
     match_score = max(0.01, min(1.0, round(ratio, 2))) if ratio is not None else 1.0
 
@@ -139,6 +213,9 @@ def reassign_task(
         ],
         applied_delay_ids=state.applied_delay_ids,
         activity_history=state.activity_history,
+        alerts=state.alerts,
+        milestones=state.milestones,
+        deliverables=state.deliverables,
     )
 
 
@@ -222,6 +299,9 @@ def add_collaborator(
         ],
         applied_delay_ids=state.applied_delay_ids,
         activity_history=state.activity_history,
+        alerts=state.alerts,
+        milestones=state.milestones,
+        deliverables=state.deliverables,
     )
 
 
@@ -281,4 +361,7 @@ def remove_collaborator(
         ],
         applied_delay_ids=state.applied_delay_ids,
         activity_history=state.activity_history,
+        alerts=state.alerts,
+        milestones=state.milestones,
+        deliverables=state.deliverables,
     )

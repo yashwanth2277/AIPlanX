@@ -189,96 +189,74 @@ def reassign_task_node(
     employees = state["employees"]
     task_id = state["reassign_task_id"]
     new_employee_id = state["new_employee_id"]
+    schedule = state.get("work_schedule")
 
     roster = EmployeeRoster(employees=employees)
 
-    # Validate the assignment and preserve its history.
+    # Validate the assignment (including scheduled weekly capacity when scheduled)
+    # and preserve assignment history.
     updated_state = reassign_task(
         state=management_state,
         roster=roster,
         task_id=task_id,
         new_employee_id=new_employee_id,
         reason=state["reassignment_reason"],
+        work_schedule=schedule,
     )
-
-    schedule = state.get("work_schedule")
 
     # A task may be assigned but not scheduled.
     if schedule is None:
         return {"management_state": updated_state}
+
+    previous_employee_id = (
+        updated_state.assignment_changes[-1].previous_employee_id
+        if updated_state.assignment_changes
+        else None
+    )
 
     scheduled_task = next(
         (
             task
             for task in schedule.scheduled_tasks
             if task.task_id == task_id
+            and (
+                previous_employee_id is None
+                or task.employee_id == previous_employee_id
+            )
         ),
         None,
     )
+    if scheduled_task is None:
+        scheduled_task = next(
+            (
+                task
+                for task in schedule.scheduled_tasks
+                if task.task_id == task_id
+            ),
+            None,
+        )
 
     # Keep the management assignment even if this task has no schedule entry.
     # There is no scheduled employee to synchronize in this case.
     if scheduled_task is None:
         return {"management_state": updated_state}
 
-    employee_by_id = {
-        employee.employee_id: employee
-        for employee in employees
-    }
-
-    replacement = employee_by_id.get(new_employee_id)
+    replacement = next(
+        (
+            employee
+            for employee in employees
+            if employee.employee_id == new_employee_id
+        ),
+        None,
+    )
 
     if replacement is None:
         raise ValueError(
             f"Unknown employee ID: {new_employee_id}"
         )
 
-    # Calculate the replacement's existing scheduled workload by week.
-    weekly_hours = {}
-
-    for scheduled in schedule.scheduled_tasks:
-        if scheduled.task_id == task_id:
-            continue
-
-        for allocation in scheduled.weekly_allocations:
-            key = (scheduled.employee_id, allocation.week)
-            weekly_hours[key] = (
-                weekly_hours.get(key, 0.0)
-                + allocation.allocated_hours
-            )
-
-    # Preserve the task's current allocation only if the replacement
-    # has enough capacity in every affected week.
-    for allocation in scheduled_task.weekly_allocations:
-        week = allocation.week
-        already_allocated = weekly_hours.get(
-            (new_employee_id, week),
-            0.0,
-        )
-
-        available_capacity = replacement.weekly_capacity_hours
-
-        # Account for the employee's existing workload in week one.
-        if week == 1:
-            available_capacity *= (
-                1 - replacement.current_workload_percent / 100
-            )
-
-        proposed_total = (
-            already_allocated + allocation.allocated_hours
-        )
-
-        if proposed_total > available_capacity + 1e-6:
-            raise ValueError(
-                f"Cannot reassign task {task_id} to "
-                f"{replacement.employee_name}: insufficient capacity "
-                f"in week {week}. Required scheduled hours: "
-                f"{proposed_total:.2f}; available capacity: "
-                f"{available_capacity:.2f}."
-            )
-
-    # Change the scheduled employee while preserving the existing
-    # allocation, task dates, and assignment reason.
+    # Change the replaced assignee's scheduled entry while preserving
+    # collaborators, allocation hours, and task dates.
     updated_scheduled_task = scheduled_task.model_copy(
         update={
             "employee_id": replacement.employee_id,
@@ -291,7 +269,10 @@ def reassign_task_node(
         update={
             "scheduled_tasks": [
                 updated_scheduled_task
-                if task.task_id == task_id
+                if (
+                    task.task_id == task_id
+                    and task.employee_id == scheduled_task.employee_id
+                )
                 else task
                 for task in schedule.scheduled_tasks
             ]

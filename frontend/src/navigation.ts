@@ -64,6 +64,12 @@ export function pageMeta(pathname: string): PageMeta {
       description: 'Planned and actual progress, with the scheduled weeks for this session.',
     }
   }
+  if (pathname.endsWith('/milestones')) {
+    return {
+      title: 'Milestones & Deliverables',
+      description: 'Define project checkpoints, link tasks, and track deliverable handoffs.',
+    }
+  }
   if (pathname.endsWith('/reports')) {
     return {
       title: 'Reports & Analysis',

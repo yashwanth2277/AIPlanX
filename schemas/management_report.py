@@ -12,6 +12,7 @@ class TaskProgressSummary(BaseModel):
     in_progress_tasks: int = Field(ge=0)
     blocked_tasks: int = Field(ge=0)
     completed_tasks: int = Field(ge=0)
+    overall_progress_percent: float = Field(default=0.0, ge=0, le=100)
 
 
 class TaskDelaySummary(BaseModel):

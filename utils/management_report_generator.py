@@ -6,6 +6,7 @@ from schemas.management_report import (
 )
 from schemas.project_management import ProjectManagementState, TaskStatus
 from schemas.work_schedule import WorkSchedule
+from utils.project_management_engine import calculate_project_progress
 from utils.schedule_impact_engine import ScheduleImpactReport
 
 
@@ -37,6 +38,10 @@ def generate_management_report(
         in_progress_tasks=status_counts.get(TaskStatus.IN_PROGRESS, 0),
         blocked_tasks=status_counts.get(TaskStatus.BLOCKED, 0),
         completed_tasks=status_counts.get(TaskStatus.COMPLETED, 0),
+        overall_progress_percent=calculate_project_progress(
+            management_state.plan,
+            progress_records,
+        ),
     )
 
     task_delays = [

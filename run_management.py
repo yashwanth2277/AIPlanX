@@ -8,14 +8,14 @@ from schemas.work_schedule import WorkSchedule
 
 from agents.management_workflow import build_management_workflow
 
-from utils.assignment_engine import assign_tasks
 from utils.employee_parser import parse_employee_csv
 from utils.management_initializer import initialize_management_state
 from utils.management_persistence import (
     load_management_state,
     save_management_state,
 )
-from utils.work_scheduler import build_work_schedule
+from utils.plan_validator import validate_final_report
+from utils.work_scheduler import schedule_and_assign_tasks
 from utils.schedule_persistence import (
     load_work_schedule,
     save_work_schedule,
@@ -66,23 +66,18 @@ def create_session(session_name: str):
     report = FinalProjectReport.model_validate_json(
         REPORT_PATH.read_text(encoding="utf-8")
     )
+    validate_final_report(report)
 
     roster = parse_employee_csv(EMPLOYEE_PATH)
     employees = roster.employees
 
-    assignment_report = assign_tasks(
+    work_schedule, assignment_report = schedule_and_assign_tasks(
         plan=report.project_plan,
         employees=employees,
     )
 
     management_state = initialize_management_state(
         plan=report.project_plan,
-        assignments=assignment_report.assignments,
-    )
-
-    work_schedule = build_work_schedule(
-        plan=report.project_plan,
-        employees=employees,
         assignments=assignment_report.assignments,
     )
 

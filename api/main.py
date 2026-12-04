@@ -10,11 +10,16 @@ from api.planning import read_job, start_planning_job
 from api.schemas import (
     AnalyzeDelayRequest,
     AssistantAskRequest,
+    CreateDeliverableRequest,
+    CreateMilestoneRequest,
     CreateProjectRequest,
     CreateSessionRequest,
     CreateTeamMemberRequest,
+    UpdateDeliverableRequest,
+    UpdateMilestoneRequest,
     UpdateTeamMemberRequest,
     DelayRequest,
+    MonitorRunRequest,
     PlanRequest,
     ProgressUpdateRequest,
     ReassignRequest,
@@ -30,8 +35,25 @@ from api.services import (
     session_report,
 )
 from api.store import create_store
+from schemas.monitoring import AlertStatus
 from utils.assistant_context import build_assistant_context_from_state
 from utils.management_report_generator import generate_management_report
+from utils.milestone_engine import (
+    create_deliverable,
+    create_milestone,
+    delete_deliverable,
+    delete_milestone,
+    serialize_deliverable,
+    serialize_milestone,
+    summarize_milestones_and_deliverables,
+    update_deliverable,
+    update_milestone,
+)
+from utils.monitoring_engine import (
+    acknowledge_alert,
+    run_project_monitoring,
+    summarize_alerts,
+)
 
 
 @asynccontextmanager
@@ -275,7 +297,7 @@ def create_app(store=None) -> FastAPI:
             employees = store.list_effective_employees(project_id=session.project_id)
         else:
             employees = store.list_employees()
-        return build_overview(session, len(employees))
+        return build_overview(session, len(employees), employees=employees)
 
     @app.get("/api/sessions/{name}/tasks")
     def session_tasks(name: str, request: Request):
@@ -453,6 +475,263 @@ def create_app(store=None) -> FastAPI:
                 planning.model_dump(mode="json") if planning else None
             ),
         }
+
+    @app.get("/api/sessions/{name}/alerts")
+    def list_session_alerts(
+        name: str,
+        request: Request,
+        status: AlertStatus | None = None,
+    ):
+        session = request.app.state.store.get_session(name)
+        all_alerts = session.management_state.alerts
+        filtered = (
+            [a for a in all_alerts if a.status == status]
+            if status is not None
+            else all_alerts
+        )
+        return {
+            "session_name": name,
+            "project_id": session.project_id,
+            "summary": summarize_alerts(all_alerts).model_dump(mode="json"),
+            "alerts": [a.model_dump(mode="json") for a in filtered],
+        }
+
+    @app.post("/api/sessions/{name}/monitor")
+    def monitor_session(
+        name: str,
+        request: Request,
+        body: MonitorRunRequest | None = None,
+    ):
+        store = request.app.state.store
+        session = store.get_session(name)
+        if hasattr(store, "list_effective_employees"):
+            employees = store.list_effective_employees(project_id=session.project_id)
+        else:
+            employees = store.list_employees()
+        params = body or MonitorRunRequest()
+        updated_state, report = run_project_monitoring(
+            state=session.management_state,
+            work_schedule=session.work_schedule,
+            employees=employees,
+            session_name=name,
+            project_id=session.project_id,
+            current_week=params.current_week,
+            stall_threshold_hours=params.stall_threshold_hours,
+        )
+        store.save_session(
+            name,
+            updated_state,
+            session.work_schedule,
+            project_id=session.project_id,
+        )
+        return report.model_dump(mode="json")
+
+    @app.post("/api/sessions/{name}/alerts/{alert_id}/acknowledge")
+    def acknowledge_session_alert(
+        name: str,
+        alert_id: str,
+        request: Request,
+    ):
+        store = request.app.state.store
+        session = store.get_session(name)
+        updated_state, updated_alert = acknowledge_alert(
+            session.management_state,
+            alert_id,
+        )
+        store.save_session(
+            name,
+            updated_state,
+            session.work_schedule,
+            project_id=session.project_id,
+        )
+        return {
+            "alert": updated_alert.model_dump(mode="json"),
+            "summary": summarize_alerts(updated_state.alerts).model_dump(mode="json"),
+        }
+
+    # ----------------------------------------------------------------------- #
+    # Milestones & Deliverables (Phase 6)
+    # ----------------------------------------------------------------------- #
+
+    @app.get("/api/sessions/{name}/milestones")
+    def list_milestones(name: str, request: Request):
+        session = request.app.state.store.get_session(name)
+        state = session.management_state
+        return {
+            "session_name": name,
+            "milestones": [serialize_milestone(m, state) for m in state.milestones],
+            "deliverables": [serialize_deliverable(d, state) for d in state.deliverables],
+            "summary": summarize_milestones_and_deliverables(state),
+        }
+
+    @app.post("/api/sessions/{name}/milestones", status_code=201)
+    def create_session_milestone(
+        name: str,
+        body: CreateMilestoneRequest,
+        request: Request,
+    ):
+        store = request.app.state.store
+        session = store.get_session(name)
+        updated_state, milestone = create_milestone(
+            session.management_state,
+            title=body.title,
+            description=body.description,
+            target_week=body.target_week,
+            target_date=body.target_date,
+            linked_task_ids=body.linked_task_ids,
+            status=body.status,
+        )
+        store.save_session(
+            name,
+            updated_state,
+            session.work_schedule,
+            project_id=session.project_id,
+        )
+        return {
+            "milestone": serialize_milestone(milestone, updated_state),
+            "summary": summarize_milestones_and_deliverables(updated_state),
+        }
+
+    @app.patch("/api/sessions/{name}/milestones/{milestone_id}")
+    def update_session_milestone(
+        name: str,
+        milestone_id: str,
+        body: UpdateMilestoneRequest,
+        request: Request,
+    ):
+        store = request.app.state.store
+        session = store.get_session(name)
+        updated_state, milestone = update_milestone(
+            session.management_state,
+            milestone_id,
+            title=body.title,
+            description=body.description,
+            target_week=body.target_week,
+            clear_target_week=body.clear_target_week,
+            target_date=body.target_date,
+            clear_target_date=body.clear_target_date,
+            linked_task_ids=body.linked_task_ids,
+            status=body.status,
+        )
+        store.save_session(
+            name,
+            updated_state,
+            session.work_schedule,
+            project_id=session.project_id,
+        )
+        return {
+            "milestone": serialize_milestone(milestone, updated_state),
+            "summary": summarize_milestones_and_deliverables(updated_state),
+        }
+
+    @app.delete("/api/sessions/{name}/milestones/{milestone_id}", status_code=204)
+    def delete_session_milestone(
+        name: str,
+        milestone_id: str,
+        request: Request,
+    ):
+        store = request.app.state.store
+        session = store.get_session(name)
+        updated_state = delete_milestone(session.management_state, milestone_id)
+        store.save_session(
+            name,
+            updated_state,
+            session.work_schedule,
+            project_id=session.project_id,
+        )
+        return None
+
+    @app.get("/api/sessions/{name}/deliverables")
+    def list_deliverables(name: str, request: Request):
+        session = request.app.state.store.get_session(name)
+        state = session.management_state
+        return {
+            "session_name": name,
+            "deliverables": [serialize_deliverable(d, state) for d in state.deliverables],
+            "summary": summarize_milestones_and_deliverables(state),
+        }
+
+    @app.post("/api/sessions/{name}/deliverables", status_code=201)
+    def create_session_deliverable(
+        name: str,
+        body: CreateDeliverableRequest,
+        request: Request,
+    ):
+        store = request.app.state.store
+        session = store.get_session(name)
+        updated_state, deliverable = create_deliverable(
+            session.management_state,
+            title=body.title,
+            description=body.description,
+            category=body.category,
+            milestone_id=body.milestone_id,
+            linked_task_ids=body.linked_task_ids,
+            due_week=body.due_week,
+            due_date=body.due_date,
+            status=body.status,
+        )
+        store.save_session(
+            name,
+            updated_state,
+            session.work_schedule,
+            project_id=session.project_id,
+        )
+        return {
+            "deliverable": serialize_deliverable(deliverable, updated_state),
+            "summary": summarize_milestones_and_deliverables(updated_state),
+        }
+
+    @app.patch("/api/sessions/{name}/deliverables/{deliverable_id}")
+    def update_session_deliverable(
+        name: str,
+        deliverable_id: str,
+        body: UpdateDeliverableRequest,
+        request: Request,
+    ):
+        store = request.app.state.store
+        session = store.get_session(name)
+        updated_state, deliverable = update_deliverable(
+            session.management_state,
+            deliverable_id,
+            title=body.title,
+            description=body.description,
+            category=body.category,
+            milestone_id=body.milestone_id,
+            clear_milestone=body.clear_milestone,
+            linked_task_ids=body.linked_task_ids,
+            due_week=body.due_week,
+            clear_due_week=body.clear_due_week,
+            due_date=body.due_date,
+            clear_due_date=body.clear_due_date,
+            status=body.status,
+        )
+        store.save_session(
+            name,
+            updated_state,
+            session.work_schedule,
+            project_id=session.project_id,
+        )
+        return {
+            "deliverable": serialize_deliverable(deliverable, updated_state),
+            "summary": summarize_milestones_and_deliverables(updated_state),
+        }
+
+    @app.delete("/api/sessions/{name}/deliverables/{deliverable_id}", status_code=204)
+    def delete_session_deliverable(
+        name: str,
+        deliverable_id: str,
+        request: Request,
+    ):
+        store = request.app.state.store
+        session = store.get_session(name)
+        updated_state = delete_deliverable(session.management_state, deliverable_id)
+        store.save_session(
+            name,
+            updated_state,
+            session.work_schedule,
+            project_id=session.project_id,
+        )
+        return None
 
     @app.post("/api/assistant/ask")
     def assistant_ask(body: AssistantAskRequest, request: Request):

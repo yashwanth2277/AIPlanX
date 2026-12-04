@@ -1,11 +1,14 @@
 
 from datetime import datetime, timezone
 from enum import Enum
+import math
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
-from schemas.project_plan import ProjectPlan
 from schemas.assignment import TaskAssignment
+from schemas.milestones import Deliverable, Milestone
+from schemas.monitoring import ProjectAlert
+from schemas.project_plan import ProjectPlan
 
 
 class TaskStatus(str, Enum):
@@ -41,6 +44,44 @@ class TaskProgress(BaseModel):
         default_factory=lambda: datetime.now(timezone.utc)
     )
 
+    @field_validator("progress_percent", mode="before")
+    @classmethod
+    def validate_finite_progress(cls, value):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise ValueError("Progress percentage must be a finite number")
+        return float(value)
+
+    @field_validator("actual_hours_spent", mode="before")
+    @classmethod
+    def validate_finite_actual_hours(cls, value):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise ValueError("Actual hours spent must be a finite number")
+        return float(value)
+
+    @field_validator("blockers", mode="before")
+    @classmethod
+    def normalize_blockers(cls, value):
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise ValueError("Blockers must be a list of strings")
+        cleaned: list[str] = []
+        for item in value:
+            if not isinstance(item, str):
+                raise ValueError("Each blocker entry must be a string")
+            stripped = item.strip()
+            if stripped:
+                cleaned.append(stripped)
+        return cleaned
+
     @model_validator(mode="after")
     def validate_completed_progress(self):
         if self.status == TaskStatus.COMPLETED:
@@ -52,6 +93,16 @@ class TaskProgress(BaseModel):
             raise ValueError(
                 "Tasks with 100% progress must be completed"
             )
+        elif self.status == TaskStatus.PENDING:
+            if self.progress_percent != 0:
+                raise ValueError(
+                    "Pending tasks must have 0% progress"
+                )
+        elif self.status == TaskStatus.IN_PROGRESS:
+            if not (0 < self.progress_percent < 100):
+                raise ValueError(
+                    "In progress tasks must have progress between 1% and 99%"
+                )
 
         return self
 
@@ -76,6 +127,28 @@ class TaskActivity(BaseModel):
         default_factory=lambda: datetime.now(timezone.utc)
     )
 
+    @field_validator("progress_percent", mode="before")
+    @classmethod
+    def validate_activity_progress(cls, value):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise ValueError("Progress percentage must be a finite number")
+        return float(value)
+
+    @field_validator("actual_hours_spent", mode="before")
+    @classmethod
+    def validate_activity_hours(cls, value):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise ValueError("Actual hours spent must be a finite number")
+        return float(value)
+
 
 class AssignmentChange(BaseModel):
     task_id: int
@@ -98,6 +171,9 @@ class ProjectManagementState(BaseModel):
 
     # New persistent task activity history
     activity_history: list[TaskActivity] = Field(default_factory=list)
+    alerts: list[ProjectAlert] = Field(default_factory=list)
+    milestones: list[Milestone] = Field(default_factory=list)
+    deliverables: list[Deliverable] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_applied_delay_ids(self):
@@ -160,5 +236,13 @@ class ProjectManagementState(BaseModel):
                 raise ValueError(
                     f"Activity references unknown task {activity.task_id}"
                 )
+
+        milestone_ids = [m.milestone_id for m in self.milestones]
+        if len(milestone_ids) != len(set(milestone_ids)):
+            raise ValueError("Milestone IDs must be unique")
+
+        deliverable_ids = [d.deliverable_id for d in self.deliverables]
+        if len(deliverable_ids) != len(set(deliverable_ids)):
+            raise ValueError("Deliverable IDs must be unique")
 
         return self

@@ -186,3 +186,52 @@ def test_planning_job_with_mocked_workflow(tmp_path):
     assert body["session_name"] == "apiplan"
     saved = store.get_session("apiplan")
     assert saved.management_state.plan.project_name == report.project_plan.project_name
+
+
+def test_overview_includes_schedule_workload_and_monitoring_summaries(tmp_path):
+    client, _ = make_client(tmp_path)
+    sessions = client.get("/api/sessions").json()["sessions"]
+    name = sessions[0]["name"]
+
+    tasks = client.get(f"/api/sessions/{name}/tasks").json()["tasks"]
+    target = next(t for t in tasks if not t["dependencies"] and t["status"] != "completed")
+    task_id = target["task_id"]
+
+    # Record a delay and block the task, then run monitoring
+    client.post(
+        f"/api/sessions/{name}/tasks/{task_id}/delays",
+        json={"delay_hours": 4, "reason": "API schema pending review"},
+    )
+    client.patch(
+        f"/api/sessions/{name}/tasks/{task_id}/progress",
+        json={
+            "status": "blocked",
+            "progress_percent": 30,
+            "actual_hours_spent": 5.5,
+            "blockers": ["Waiting for schema approval"],
+        },
+    )
+    client.post(f"/api/sessions/{name}/monitor", json={})
+
+    overview = client.get(f"/api/sessions/{name}/overview").json()
+
+    assert overview["progress"]["actual_hours_spent"] >= 5.5
+    assert overview["progress"]["blocked"] >= 1
+
+    schedule_summary = overview["schedule_summary"]
+    assert schedule_summary["scheduled_task_count"] == len(tasks)
+    assert schedule_summary["delayed_task_count"] >= 1
+    assert schedule_summary["total_delay_hours"] >= 4.0
+    assert any(d["task_id"] == task_id for d in schedule_summary["delayed_tasks"])
+
+    team_workload = overview["team_workload"]
+    assert len(team_workload["members"]) == overview["team_size"]
+    for member in team_workload["members"]:
+        assert "scheduled_hours" in member
+        assert "capacity_hours" in member
+        assert "overloaded" in member
+
+    monitoring = overview["monitoring"]
+    assert monitoring["active"] >= 1
+    # Priority/key tasks surfaces the blocked/delayed task first
+    assert overview["priority_tasks"][0]["task_id"] == task_id

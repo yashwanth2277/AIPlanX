@@ -1,6 +1,6 @@
 from agents.management_workflow import build_management_workflow
 from schemas.project_plan import ProjectPlan, Task
-from schemas.project_management import ProjectManagementState, TaskStatus
+from schemas.project_management import ProjectManagementState, TaskProgress, TaskStatus
 from schemas.assignment import TaskAssignment
 from schemas.employee import Employee
 
@@ -273,3 +273,117 @@ def test_management_workflow_reassigns_task_and_records_history():
     # The original state must remain unchanged.
     assert initial_state.assignments[0].employee_id == "E1"
     assert initial_state.assignment_changes == []
+
+
+def test_management_workflow_reassigns_multi_week_task_preserving_collaborators():
+    from utils.work_scheduler import schedule_and_assign_tasks
+
+    plan = ProjectPlan(
+        project_name="MultiWeekCollab",
+        project_summary="Reassign multi-week task while keeping collaborator",
+        total_estimated_hours=70,
+        tasks=[
+            Task(
+                task_id=1,
+                title="Setup Infrastructure",
+                description="Initial setup",
+                required_skills=["Docker"],
+                estimated_hours=10,
+                priority="High",
+                dependencies=[],
+            ),
+            Task(
+                task_id=2,
+                title="Build Multi-Week Platform",
+                description="Depends on setup and spans two weeks",
+                required_skills=["Python", "FastAPI"],
+                estimated_hours=60,
+                priority="High",
+                dependencies=[1],
+            ),
+        ],
+    )
+
+    employees = [
+        Employee(
+            employee_id="E1",
+            employee_name="Alice",
+            role="Backend Developer",
+            skills=["Docker", "Python", "FastAPI"],
+            experience=4,
+            current_workload_percent=0,
+            weekly_capacity_hours=40,
+        ),
+        Employee(
+            employee_id="E2",
+            employee_name="Bob",
+            role="Backend Developer",
+            skills=["Python", "FastAPI"],
+            experience=3,
+            current_workload_percent=0,
+            weekly_capacity_hours=40,
+        ),
+        Employee(
+            employee_id="E3",
+            employee_name="Charlie",
+            role="Backend Developer",
+            skills=["Python", "FastAPI"],
+            experience=5,
+            current_workload_percent=50,  # 20h Week 1, 40h Week 2 & Week 3
+            weekly_capacity_hours=40,
+        ),
+    ]
+
+    schedule, report = schedule_and_assign_tasks(plan, employees)
+    state = ProjectManagementState(
+        plan=plan,
+        task_progress=[TaskProgress(task_id=1), TaskProgress(task_id=2)],
+        assignments=report.assignments,
+    )
+
+    workflow = build_management_workflow()
+
+    # Add Charlie as collaborator on Task 2 (multi-week task)
+    collab_result = workflow.invoke({
+        "action": "add_collaborator",
+        "management_state": state,
+        "work_schedule": schedule,
+        "employees": employees,
+        "task_id": 2,
+        "new_employee_id": "E3",
+        "reason": "Pair on multi-week platform",
+    })
+    state_with_collab = collab_result["management_state"]
+    schedule_with_collab = collab_result["work_schedule"]
+
+    # Reassign primary assignee of Task 2 from its current primary (E2 or E1) to whichever free developer isn't on Task 2
+    task2_primary = next(a.employee_id for a in state_with_collab.assignments if a.task_id == 2)
+    replacement_id = "E1" if task2_primary != "E1" else "E2"
+
+    reassigned = workflow.invoke({
+        "action": "reassign_task",
+        "management_state": state_with_collab,
+        "work_schedule": schedule_with_collab,
+        "employees": employees,
+        "reassign_task_id": 2,
+        "new_employee_id": replacement_id,
+        "reassignment_reason": "Rebalance multi-week ownership",
+    })
+
+    final_state = reassigned["management_state"]
+    final_schedule = reassigned["work_schedule"]
+
+    task2_assignments = [a for a in final_state.assignments if a.task_id == 2]
+    task2_scheduled = [s for s in final_schedule.scheduled_tasks if s.task_id == 2]
+
+    assert [a.employee_id for a in task2_assignments] == [replacement_id, "E3"]
+    assert [s.employee_id for s in task2_scheduled] == [replacement_id, "E3"]
+    assert task2_primary not in [a.employee_id for a in task2_assignments]
+    assert task2_primary not in [s.employee_id for s in task2_scheduled]
+
+    # Dependency ordering and multi-week allocations remain intact
+    task1_sched = next(s for s in final_schedule.scheduled_tasks if s.task_id == 1)
+    for s in task2_scheduled:
+        assert s.start_week > task1_sched.completion_week
+        assert s.total_estimated_hours == 60
+        assert len(s.weekly_allocations) == 2

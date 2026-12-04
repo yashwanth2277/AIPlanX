@@ -5,6 +5,7 @@ from agents.team_workflow_builder import build_team_workflow
 from agents.workflow import build_project_workflow
 from api.jobs import create_job, get_job, update_job
 from api.services import create_management_session
+from utils.plan_validator import validate_final_report
 
 
 def slug_session_name(value: str) -> str:
@@ -60,6 +61,8 @@ def run_planning_job(
         resource_allocation = result.get("resource_allocation")
         if report is None or plan is None or resource_allocation is None:
             raise ValueError("Planning workflow completed without a full report.")
+
+        validate_final_report(report)
 
         team_workflow = build_team_workflow(
             plan=plan,

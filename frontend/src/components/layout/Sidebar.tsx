@@ -1,6 +1,6 @@
 import { NavLink } from 'react-router-dom'
 import {
-  ArrowLeft, Bell, Bot, ChartNoAxesGantt, FileBarChart, FolderKanban,
+  ArrowLeft, Bell, Bot, ChartNoAxesGantt, FileBarChart, Flag, FolderKanban,
   History, LayoutDashboard, ListChecks, PanelLeftClose, PanelLeftOpen,
   Settings, Sparkles, UserRound, Users, Workflow,
 } from 'lucide-react'
@@ -26,6 +26,7 @@ const projectNav: { segment: string; label: string; icon: LucideIcon }[] = [
   { segment: 'studio', label: 'AI Planning Studio', icon: Sparkles },
   { segment: 'team', label: 'Team', icon: Users },
   { segment: 'tasks', label: 'Tasks & Assignments', icon: ListChecks },
+  { segment: 'milestones', label: 'Milestones & Deliverables', icon: Flag },
   { segment: 'timeline', label: 'Progress & Timeline', icon: ChartNoAxesGantt },
   { segment: 'reports', label: 'Reports & Analysis', icon: FileBarChart },
   { segment: 'assistant', label: 'AI Assistant', icon: Bot },

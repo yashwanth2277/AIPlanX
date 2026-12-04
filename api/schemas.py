@@ -1,7 +1,10 @@
+from datetime import date
+import math
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from schemas.milestones import DeliverableStatus, MilestoneStatus
 from schemas.project_management import TaskStatus
 
 
@@ -53,11 +56,35 @@ class ProgressUpdateRequest(BaseModel):
 
     completed_work: str | None = Field(default=None, max_length=5000)
     remaining_work: str | None = Field(default=None, max_length=5000)
-    blockers: list[str] = Field(default_factory=list)
+    blockers: list[str] | None = None
     comment: str | None = Field(default=None, max_length=3000)
 
     updated_by: str = Field(default="Unspecified", max_length=200)
     updater_role: str | None = Field(default=None, max_length=100)
+
+    @field_validator("progress_percent", mode="before")
+    @classmethod
+    def validate_progress_percent(cls, value):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise ValueError("progress_percent must be a finite number")
+        return float(value)
+
+    @field_validator("actual_hours_spent", mode="before")
+    @classmethod
+    def validate_actual_hours(cls, value):
+        if value is None:
+            return None
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise ValueError("actual_hours_spent must be a finite number")
+        return float(value)
 
 
 class DelayRequest(BaseModel):
@@ -83,6 +110,68 @@ class AddCollaboratorRequest(BaseModel):
 
 class RemoveCollaboratorRequest(BaseModel):
     reason: str = Field(default="Collaborator removed", min_length=3, max_length=2000)
+
+
+class MonitorRunRequest(BaseModel):
+    current_week: int | None = Field(default=None, ge=1)
+    stall_threshold_hours: float = Field(default=72.0, gt=0)
+
+    @field_validator("stall_threshold_hours", mode="before")
+    @classmethod
+    def validate_stall_threshold(cls, value):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0
+        ):
+            raise ValueError("stall_threshold_hours must be a finite positive number")
+        return float(value)
+
+
+class CreateMilestoneRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    description: str = Field(default="", max_length=3000)
+    target_week: int | None = Field(default=None, ge=1)
+    target_date: date | None = None
+    linked_task_ids: list[int] = Field(default_factory=list)
+    status: MilestoneStatus | None = None
+
+
+class UpdateMilestoneRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=3000)
+    target_week: int | None = Field(default=None, ge=1)
+    clear_target_week: bool = False
+    target_date: date | None = None
+    clear_target_date: bool = False
+    linked_task_ids: list[int] | None = None
+    status: MilestoneStatus | None = None
+
+
+class CreateDeliverableRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    description: str = Field(default="", max_length=3000)
+    category: str = Field(default="", max_length=100)
+    milestone_id: str | None = None
+    linked_task_ids: list[int] = Field(default_factory=list)
+    due_week: int | None = Field(default=None, ge=1)
+    due_date: date | None = None
+    status: DeliverableStatus = DeliverableStatus.PENDING
+
+
+class UpdateDeliverableRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=3000)
+    category: str | None = Field(default=None, max_length=100)
+    milestone_id: str | None = None
+    clear_milestone: bool = False
+    linked_task_ids: list[int] | None = None
+    due_week: int | None = Field(default=None, ge=1)
+    clear_due_week: bool = False
+    due_date: date | None = None
+    clear_due_date: bool = False
+    status: DeliverableStatus | None = None
 
 
 class ChatMessage(BaseModel):

@@ -13,6 +13,7 @@ import {
   TeamPage,
   TimelinePage,
 } from './workspace/pages'
+import { MilestonesPage } from './workspace/MilestonesPage'
 
 function WorkspaceRoutes() {
   return (
@@ -22,6 +23,7 @@ function WorkspaceRoutes() {
       <Route path="studio" element={<StudioPage />} />
       <Route path="team" element={<TeamPage />} />
       <Route path="tasks" element={<TasksPage />} />
+      <Route path="milestones" element={<MilestonesPage />} />
       <Route path="timeline" element={<TimelinePage />} />
       <Route path="reports" element={<ReportsPage />} />
       <Route path="assistant" element={<AssistantPage />} />

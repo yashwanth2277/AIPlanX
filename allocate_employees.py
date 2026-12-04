@@ -3,10 +3,8 @@ import json
 from pathlib import Path
 
 from schemas.final_report import FinalProjectReport
-from schemas.assignment import AssignmentReport, TaskAssignment, UnassignedTask
 from utils.employee_parser import parse_employee_csv
-from utils.skill_matcher import calculate_skill_match
-from utils.work_scheduler import build_work_schedule
+from utils.work_scheduler import schedule_and_assign_tasks
 
 
 def main():
@@ -32,87 +30,8 @@ def main():
         plan = report.project_plan
         employees = roster.employees
 
-        # The multi-week scheduler is the source of truth.
-        schedule = build_work_schedule(plan, employees)
-
-        tasks_by_id = {
-            task.task_id: task for task in plan.tasks
-        }
-        employees_by_id = {
-            employee.employee_id: employee
-            for employee in employees
-        }
-
-        assignment_report = AssignmentReport()
-        scheduled_ids = set()
-
-        for scheduled in schedule.scheduled_tasks:
-            task = tasks_by_id[scheduled.task_id]
-            employee = employees_by_id[scheduled.employee_id]
-
-            skill_match = calculate_skill_match(task, employee)
-
-            # Keep the same scoring formula as the assignment engine.
-            score = (
-                0.65 * skill_match
-                + 0.25 * (
-                    1 - employee.current_workload_percent / 100
-                )
-                + 0.10 * min(employee.experience, 7) / 35
-            )
-
-            required_skills = {
-                skill.strip().casefold()
-                for skill in task.required_skills
-                if skill.strip()
-            }
-            employee_skills = {
-                skill.strip().casefold()
-                for skill in employee.skills
-                if skill.strip()
-            }
-
-            matched_skills = sorted(
-                required_skills & employee_skills
-            )
-            missing_skills = sorted(
-                required_skills - employee_skills
-            )
-
-            assignment_report.assignments.append(
-                TaskAssignment(
-                    task_id=task.task_id,
-                    task_title=task.title,
-                    employee_id=employee.employee_id,
-                    employee_name=employee.employee_name,
-                    match_score=round(score, 3),
-                    assignment_reason=(
-                        f"Matched skills: "
-                        f"{', '.join(matched_skills) or 'None'}. "
-                        f"Missing skills: "
-                        f"{', '.join(missing_skills) or 'None'}. "
-                        f"Skill match: {skill_match:.0%}. "
-                        f"Allocated {task.estimated_hours} hours "
-                        f"across weeks "
-                        f"{scheduled.start_week}-"
-                        f"{scheduled.completion_week}."
-                    ),
-                )
-            )
-            scheduled_ids.add(task.task_id)
-
-        # Report each unscheduled task once, using the scheduler's reason.
-        for item in schedule.unscheduled_tasks:
-            task_id = item["task_id"]
-            task = tasks_by_id[task_id]
-
-            assignment_report.unassigned_tasks.append(
-                UnassignedTask(
-                    task_id=task_id,
-                    task_title=task.title,
-                    reason=item["reason"],
-                )
-            )
+        # The multi-week scheduler is the authoritative source of truth.
+        schedule, assignment_report = schedule_and_assign_tasks(plan, employees)
 
         result = {
             "project_name": plan.project_name,

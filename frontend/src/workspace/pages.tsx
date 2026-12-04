@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Bot, ChevronDown, ChevronRight, Pencil, Trash2, UserPlus } from 'lucide-react'
 import { api, type Overview, type TaskActivity, type TaskRow, type TeamMember } from '../api'
@@ -93,65 +93,263 @@ function NoSession({ detail }: { detail: string }) {
 }
 
 export function OverviewPage() {
-  const { overview, sessionName } = useWorkspace()
+  const { overview, sessionName, alerts, alertSummary, milestoneSummary, tasks, selectTask } = useWorkspace()
+  const navigate = useNavigate()
   const tasksPath = useSection('tasks')
+  const milestonesPath = useSection('milestones')
+  const timelinePath = useSection('timeline')
+  const teamPath = useSection('team')
   const reportsPath = useSection('reports')
   const activityPath = useSection('activity')
+
   if (!sessionName || !overview) {
     return <NoSession detail="This project is saved, but progress, health, and tasks come from a management session. Generate a plan to open one." />
   }
+
   const progress = overview.progress
+  const scheduleSummary = overview.schedule_summary
+  const teamWorkload = overview.team_workload
+  const monitoring = alertSummary ?? overview.monitoring
+  const mSummary = milestoneSummary ?? overview.milestones_summary
+  const activeAlerts = alerts.filter((item) => item.status === 'active')
+  const activeCount = monitoring?.active ?? activeAlerts.length
+  const acknowledgedCount = monitoring?.acknowledged ?? alerts.filter((item) => item.status === 'acknowledged').length
+
+  function openTaskInWorkspace(taskId: number) {
+    const match = tasks.find((t) => t.task_id === taskId)
+    if (match) {
+      selectTask(match)
+    }
+    navigate(tasksPath)
+  }
+
   return (
     <div className="ax-stack">
+      {/* 1. Project summary & operational progress */}
       <Card>
         <div className="ax-spread">
-          <div>
-            <StatusBadge label={overview.project.status_label} />
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <StatusBadge label={overview.project.status_label} />
+              <span className="ax-hint">Session {overview.session_name}</span>
+            </div>
             <h2 style={{ marginTop: 8 }}>{overview.project.name}</h2>
             <p className="ax-clamp-2">{overview.project.summary}</p>
+            <div className="ax-status-pills">
+              <span className={cn('ax-badge', progress.completed > 0 ? 'ax-badge-success' : 'ax-badge-neutral')}>
+                <i />{progress.completed} completed
+              </span>
+              <span className={cn('ax-badge', progress.in_progress > 0 ? 'ax-badge-accent' : 'ax-badge-neutral')}>
+                <i />{progress.in_progress} in progress
+              </span>
+              <span className={cn('ax-badge', progress.blocked > 0 ? 'ax-badge-warning' : 'ax-badge-neutral')}>
+                <i />{progress.blocked} blocked
+              </span>
+              <span className="ax-badge ax-badge-neutral">
+                <i />{progress.pending} pending
+              </span>
+            </div>
             <p className="ax-meta">
-              <span>Session {overview.session_name}</span>
-              <span>{overview.team_size} people on the plan</span>
-              <span>{overview.project.total_estimated_hours} estimated hours</span>
-              <span>{overview.completion_week ? `Target week ${overview.completion_week}` : 'No target week'}</span>
+              <span>{progress.total_tasks} total tasks</span>
+              <span>{overview.team_size} team members</span>
+              <span>
+                {progress.actual_hours_spent != null
+                  ? `${progress.actual_hours_spent}h spent / ${overview.project.total_estimated_hours}h estimated`
+                  : `${overview.project.total_estimated_hours}h estimated`}
+              </span>
+              <span>
+                {overview.completion_week
+                  ? `Planned span: Week 1–Week ${overview.completion_week}`
+                  : 'No target week'}
+              </span>
             </p>
           </div>
-          <ProgressRing value={progress.overall_percent} label="Project progress" />
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+            <ProgressRing value={progress.overall_percent} label="Project progress" />
+            <span className="ax-hint">{progress.completed}/{progress.total_tasks} tasks</span>
+          </div>
         </div>
       </Card>
+
+      {/* 2. Key metric summary cards */}
       <div className="ax-metrics">
-        <Card><span className="ax-kicker">Total tasks</span><div className="ax-metric-value">{progress.total_tasks}</div><p className="ax-hint">{progress.pending} pending</p></Card>
-        <Card><span className="ax-kicker">Completed</span><div className="ax-metric-value">{progress.completed}</div><p className="ax-hint">{progress.in_progress} in progress</p></Card>
-        <Card><span className="ax-kicker">Blocked</span><div className="ax-metric-value">{progress.blocked}</div><p className="ax-hint">{progress.at_risk} at risk</p></Card>
-        <Card><span className="ax-kicker">Health</span><div className="ax-metric-value">{overview.health.score}</div><p className="ax-hint">{overview.health.label}</p></Card>
-      </div>
-      <div className="ax-split">
         <Card>
-          <h2>Planned vs actual</h2>
-          <p className="ax-hint">Completion by scheduled week for this session.</p>
-          {overview.chart.length === 0 ? <p className="ax-hint">No weekly progress series is stored for this session.</p> : <ProgressChart overview={overview} />}
+          <span className="ax-kicker">Weighted progress</span>
+          <div className="ax-metric-value">{Math.round(progress.overall_percent)}%</div>
+          <p className="ax-hint">{progress.completed} of {progress.total_tasks} tasks completed</p>
         </Card>
-        <Card className="ax-stack">
-          <h2>Project health</h2>
-          <ProgressBar value={overview.health.schedule} label="Schedule" />
-          <ProgressBar value={overview.health.delivery} label="Delivery" />
-          <ProgressBar value={overview.health.resources} label="Resources" />
-          <Link to={reportsPath} className="ax-btn ax-btn-ghost ax-btn-sm">View health report</Link>
+        <Card>
+          <span className="ax-kicker">Execution status</span>
+          <div className="ax-metric-value">{progress.in_progress} active</div>
+          <p className="ax-hint">{progress.blocked} blocked · {progress.pending} pending</p>
+        </Card>
+        <Card>
+          <span className="ax-kicker">Monitoring alerts</span>
+          <div className="ax-metric-value">{activeCount} active</div>
+          <p className="ax-hint">
+            {acknowledgedCount} acknowledged · <Link to={reportsPath} style={{ color: 'var(--ax-accent)' }}>View alerts</Link>
+          </p>
+        </Card>
+        <Card>
+          <span className="ax-kicker">Schedule health</span>
+          <div className="ax-metric-value">{overview.health.score}</div>
+          <p className="ax-hint">
+            {overview.health.label}
+            {scheduleSummary ? ` · ${scheduleSummary.delayed_task_count} delayed` : ''}
+          </p>
         </Card>
       </div>
+
+      {/* 3. Concise monitoring summary banner (only links to full Alerts UI in Reports) */}
+      {(activeCount > 0 || acknowledgedCount > 0) && (
+        <Card>
+          <div className="ax-spread">
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <StatusBadge label={activeCount > 0 ? `${activeCount} active alert${activeCount === 1 ? '' : 's'}` : `${acknowledgedCount} acknowledged`} />
+                {acknowledgedCount > 0 && activeCount > 0 && (
+                  <span className="ax-hint">{acknowledgedCount} acknowledged</span>
+                )}
+              </div>
+              <p className="ax-hint" style={{ marginTop: 6 }}>
+                {activeAlerts.length > 0
+                  ? `${activeAlerts[0].title} — ${activeAlerts[0].description}${activeCount > 1 ? ` (+${activeCount - 1} more)` : ''}`
+                  : 'Active alerts have been acknowledged. Review full monitoring details in Reports.'}
+              </p>
+            </div>
+            <Link to={reportsPath} className="ax-btn ax-btn-secondary ax-btn-sm">Review alerts</Link>
+          </div>
+        </Card>
+      )}
+
+      {/* 4. Progress chart & Schedule health */}
       <div className="ax-split">
         <Card>
           <div className="ax-spread">
-            <h2>Priority tasks</h2>
-            <Link to={tasksPath} className="ax-btn ax-btn-ghost ax-btn-sm">View all</Link>
+            <div>
+              <h2>Planned vs actual progress</h2>
+              <p className="ax-hint">
+                Hour-weighted completion across scheduled weeks
+                {scheduleSummary ? ` · ${scheduleSummary.scheduled_task_count} scheduled, ${scheduleSummary.unscheduled_task_count} unscheduled` : ''}.
+              </p>
+            </div>
+            <Link to={timelinePath} className="ax-btn ax-btn-ghost ax-btn-sm">Timeline</Link>
           </div>
-          {overview.priority_tasks.length === 0 ? <p className="ax-hint">No priority tasks returned.</p> : (
+          {overview.chart.length === 0 ? <p className="ax-hint" style={{ marginTop: 12 }}>No weekly progress series is stored for this session.</p> : <ProgressChart overview={overview} />}
+        </Card>
+
+        <Card className="ax-stack">
+          <div className="ax-spread">
+            <h2>Schedule health</h2>
+            <Link to={reportsPath} className="ax-btn ax-btn-ghost ax-btn-sm">Health report</Link>
+          </div>
+          <ProgressBar value={overview.health.schedule} label="Schedule adherence" />
+          <ProgressBar value={overview.health.delivery} label="Weighted delivery" />
+          <ProgressBar value={overview.health.resources} label="Assignment coverage" />
+          {scheduleSummary && (
+            <div className="ax-stack" style={{ gap: 6, paddingTop: 8, borderTop: '1px solid var(--ax-line)' }}>
+              <span className="ax-kicker">Upcoming & delayed</span>
+              {scheduleSummary.delayed_tasks.length > 0 ? (
+                scheduleSummary.delayed_tasks.slice(0, 2).map((d) => (
+                  <button
+                    key={`delay-${d.task_id}`}
+                    type="button"
+                    className="ax-row-button"
+                    style={{ fontSize: '0.82rem', fontWeight: 500 }}
+                    onClick={() => openTaskInWorkspace(d.task_id)}
+                  >
+                    <strong>{d.title}</strong> · <span className="ax-hint">{d.delay_hours > 0 ? `+${d.delay_hours}h delay` : `${d.actual_hours_spent}/${d.estimated_hours}h`} ({d.due})</span>
+                  </button>
+                ))
+              ) : scheduleSummary.upcoming_tasks.length > 0 ? (
+                scheduleSummary.upcoming_tasks.slice(0, 3).map((u) => (
+                  <button
+                    key={`up-${u.task_id}`}
+                    type="button"
+                    className="ax-row-button"
+                    style={{ fontSize: '0.82rem', fontWeight: 500 }}
+                    onClick={() => openTaskInWorkspace(u.task_id)}
+                  >
+                    <strong>{u.title}</strong> · <span className="ax-hint">W{u.start_week}–W{u.completion_week} · {u.owner}</span>
+                  </button>
+                ))
+              ) : (
+                <p className="ax-hint">All scheduled tasks are completed.</p>
+              )}
+            </div>
+          )}
+        </Card>
+      </div>
+
+      {/* 5. Team workload & Key tasks */}
+      <div className="ax-grid-2">
+        <Card className="ax-stack">
+          <div className="ax-spread">
+            <div>
+              <h2>Team workload</h2>
+              <p className="ax-hint">
+                {teamWorkload && teamWorkload.members.length > 0
+                  ? `${teamWorkload.members.length} members · ${teamWorkload.overloaded_count} overloaded${teamWorkload.imbalance_detected ? ' · Imbalance detected' : ''}`
+                  : 'Scheduled hours vs. available capacity across the project horizon.'}
+              </p>
+            </div>
+            <Link to={teamPath} className="ax-btn ax-btn-ghost ax-btn-sm">Manage team</Link>
+          </div>
+
+          {teamWorkload?.imbalance_detected && teamWorkload.imbalance_detail && (
+            <p className="ax-hint" style={{ color: 'var(--ax-warning)' }}>
+              {teamWorkload.imbalance_detail}
+            </p>
+          )}
+
+          {!teamWorkload || teamWorkload.members.length === 0 ? (
+            <p className="ax-hint">No team workload data available for this session.</p>
+          ) : (
+            <div>
+              {teamWorkload.members.slice(0, 6).map((member) => {
+                const util = member.utilization_percent ?? 0
+                return (
+                  <div key={member.employee_id} className="ax-dash-row">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: '0.88rem' }}>{member.employee_name}</strong>
+                        {member.overloaded && <StatusBadge label={`Overloaded (W${member.overloaded_weeks.join(', W')})`} />}
+                      </div>
+                      <p className="ax-hint">
+                        {member.role} · {member.assigned_tasks} task{member.assigned_tasks === 1 ? '' : 's'} · {member.scheduled_hours}h / {member.capacity_hours}h capacity
+                      </p>
+                    </div>
+                    <span className="ax-hint" style={{ fontWeight: 700, flexShrink: 0 }}>
+                      {member.utilization_percent != null ? `${Math.round(util)}%` : 'Unavailable'}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </Card>
+
+        <Card className="ax-stack">
+          <div className="ax-spread">
+            <div>
+              <h2>Key tasks</h2>
+              <p className="ax-hint">Blocked, delayed, and priority work. Click any task to open it.</p>
+            </div>
+            <Link to={tasksPath} className="ax-btn ax-btn-ghost ax-btn-sm">View all tasks</Link>
+          </div>
+          {overview.priority_tasks.length === 0 ? <p className="ax-hint">No tasks recorded.</p> : (
             <DataTable>
-              <thead><tr><Th>Task</Th><Th>Assignee</Th><Th>Status</Th><Th>Progress</Th><Th>Due</Th></tr></thead>
+              <thead><tr><Th>Task</Th><Th>Owner</Th><Th>Status</Th><Th>Progress</Th><Th>Due</Th></tr></thead>
               <tbody>
                 {overview.priority_tasks.map((task) => (
-                  <Tr key={task.task_id}>
-                    <Td><strong>{task.title}</strong><p className="ax-hint">{task.priority} priority</p></Td>
+                  <Tr key={task.task_id} data-clickable onClick={() => openTaskInWorkspace(task.task_id)}>
+                    <Td>
+                      <strong>{task.title}</strong>
+                      <p className="ax-hint">
+                        {task.priority} priority
+                        {task.delay_hours && task.delay_hours > 0 ? ` · +${task.delay_hours}h delay` : ''}
+                      </p>
+                    </Td>
                     <Td>{task.owner}</Td>
                     <Td><StatusBadge label={task.status} /></Td>
                     <Td>{Math.round(task.progress)}%</Td>
@@ -162,24 +360,46 @@ export function OverviewPage() {
             </DataTable>
           )}
         </Card>
-        <Card>
-          <div className="ax-spread">
-            <h2>Recent activity</h2>
-            <Link to={activityPath} className="ax-btn ax-btn-ghost ax-btn-sm">History</Link>
-          </div>
-          {overview.activities.length === 0 ? <p className="ax-hint">No activity recorded yet.</p> : (
-            <div className="ax-stack" style={{ marginTop: 12 }}>
-              {overview.activities.map((activity, index) => (
-                <div key={`${activity.title}-${index}`}>
-                  <strong>{activity.title}</strong>
-                  <p className="ax-hint">{activity.detail}</p>
-                  <p className="ax-hint">{activity.time}</p>
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
       </div>
+
+      {/* 6. Recent activity */}
+      <Card>
+        <div className="ax-spread">
+          <h2>Recent activity</h2>
+          <Link to={activityPath} className="ax-btn ax-btn-ghost ax-btn-sm">View history</Link>
+        </div>
+        {overview.activities.length === 0 ? <p className="ax-hint" style={{ marginTop: 8 }}>No activity recorded yet.</p> : (
+          <div className="ax-grid-2" style={{ marginTop: 12 }}>
+            {overview.activities.map((activity, index) => (
+              <div key={`${activity.title}-${index}`} className="ax-dash-row">
+                <div>
+                  <strong style={{ fontSize: '0.88rem' }}>{activity.title}</strong>
+                  <p className="ax-hint">{activity.detail}</p>
+                </div>
+                <span className="ax-hint" style={{ flexShrink: 0 }}>{activity.time}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {/* 7. Milestones & deliverables summary */}
+      <Card>
+        <div className="ax-spread">
+          <div>
+            <h2>Milestones & deliverables</h2>
+            <p className="ax-hint">
+              {mSummary && (mSummary.milestones.total > 0 || mSummary.deliverables.total > 0)
+                ? `${mSummary.milestones.completed}/${mSummary.milestones.total} milestones completed · ${mSummary.deliverables.accepted}/${mSummary.deliverables.total} deliverables accepted`
+                : 'No milestones or deliverables defined yet.'}
+              {mSummary?.next_milestone
+                ? ` · Next: ${mSummary.next_milestone.title}${mSummary.next_milestone.target_week ? ` (Week ${mSummary.next_milestone.target_week})` : ''}`
+                : ''}
+            </p>
+          </div>
+          <Link to={milestonesPath} className="ax-btn ax-btn-ghost ax-btn-sm">Manage milestones</Link>
+        </div>
+      </Card>
     </div>
   )
 }
@@ -252,7 +472,13 @@ export function TasksPage() {
                     )}
                   </Td>
                   <Td><StatusBadge label={task.status_label} /></Td>
-                  <Td>{Math.round(task.progress_percent)}%</Td>
+                  <Td>
+                    <div>{Math.round(task.progress_percent)}%</div>
+                    <span className="ax-hint" style={{ fontSize: '0.75rem' }}>
+                      {task.actual_hours_spent ?? 0}/{task.estimated_hours}h
+                      {task.blockers && task.blockers.length > 0 ? ` · ${task.blockers.length} blocker${task.blockers.length > 1 ? 's' : ''}` : ''}
+                    </span>
+                  </Td>
                   <Td>{task.due}</Td>
                 </Tr>
               ))}
@@ -295,9 +521,11 @@ function calculateSkillMatch(candidateSkills: string[], requiredSkills: string[]
 
 function TaskEditor() {
   const {
-    selectedTask, employees, progressPercent, taskStatus, actualHours, delayHours, delayReason, delayWeeks,
-    reassignId, reassignReason, setProgressPercent, setTaskStatus, setActualHours, setDelayHours, setDelayReason,
-    setDelayWeeks, setReassignId, setReassignReason, saveProgress, saveDelay, runDelayAnalysis, saveReassign,
+    selectedTask, employees, progressPercent, taskStatus, actualHours, progressComment, progressBlockers,
+    delayHours, delayReason, delayWeeks, reassignId, reassignReason,
+    setProgressPercent, setTaskStatus, setActualHours, setProgressComment, setProgressBlockers,
+    setDelayHours, setDelayReason, setDelayWeeks, setReassignId, setReassignReason,
+    saveProgress, saveDelay, runDelayAnalysis, saveReassign,
     addCollaborator, removeCollaborator, actionError, setActionError,
   } = useWorkspace()
 
@@ -347,9 +575,18 @@ function TaskEditor() {
       <div>
         <h2>{selectedTask.title}</h2>
         <p className="ax-hint">{selectedTask.description}</p>
+        <p className="ax-hint" style={{ marginTop: 4 }}>
+          <strong>Effort:</strong> {selectedTask.actual_hours_spent ?? 0}h spent / {selectedTask.estimated_hours}h estimated
+          {selectedTask.updated_at ? ` · Updated ${formatWhen(selectedTask.updated_at)}` : ''}
+        </p>
         {selectedTask.required_skills && selectedTask.required_skills.length > 0 && (
           <p className="ax-hint" style={{ marginTop: 4 }}>
             <strong>Required skills:</strong> {selectedTask.required_skills.join(', ')}
+          </p>
+        )}
+        {selectedTask.blockers && selectedTask.blockers.length > 0 && (
+          <p className="ax-hint" style={{ marginTop: 4, color: 'var(--ax-danger-text, #f87171)' }}>
+            <strong>Active blockers:</strong> {selectedTask.blockers.join(' · ')}
           </p>
         )}
       </div>
@@ -390,16 +627,68 @@ function TaskEditor() {
 
       <form className="ax-stack" onSubmit={saveProgress}>
         <div className="ax-form-grid">
-          <Select label="Status" value={taskStatus} onChange={(event) => setTaskStatus(event.target.value)}>
+          <Select
+            label="Status"
+            value={taskStatus}
+            disabled={selectedTask.status === 'completed'}
+            onChange={(event) => {
+              const nextStatus = event.target.value
+              setTaskStatus(nextStatus)
+              if (nextStatus === 'pending') {
+                setProgressPercent(0)
+              } else if (nextStatus === 'completed') {
+                setProgressPercent(100)
+              } else if (nextStatus === 'in_progress' && (progressPercent <= 0 || progressPercent >= 100)) {
+                setProgressPercent(25)
+              } else if (nextStatus === 'blocked' && progressPercent >= 100) {
+                setProgressPercent(50)
+              }
+            }}
+          >
             <option value="pending">Pending</option>
             <option value="in_progress">In progress</option>
             <option value="blocked">Blocked</option>
             <option value="completed">Completed</option>
           </Select>
-          <Input label="Progress %" type="number" min={0} max={100} value={progressPercent} onChange={(event) => setProgressPercent(Number(event.target.value))} />
-          <Input label="Hours spent" type="number" min={0} value={actualHours} onChange={(event) => setActualHours(event.target.value)} />
+          <Input
+            label="Progress %"
+            type="number"
+            min={0}
+            max={100}
+            step="1"
+            disabled={selectedTask.status === 'completed'}
+            value={progressPercent}
+            onChange={(event) => setProgressPercent(Number(event.target.value))}
+          />
+          <Input
+            label="Hours spent"
+            type="number"
+            min={0}
+            step="0.5"
+            disabled={selectedTask.status === 'completed'}
+            value={actualHours}
+            onChange={(event) => setActualHours(event.target.value)}
+          />
         </div>
-        <div><Button type="submit">Save progress</Button></div>
+        <TextArea
+          label="Progress notes"
+          value={progressComment}
+          disabled={selectedTask.status === 'completed'}
+          placeholder="Summarize work done or current execution status"
+          onChange={(event) => setProgressComment(event.target.value)}
+        />
+        <TextArea
+          label="Blockers"
+          value={progressBlockers}
+          disabled={selectedTask.status === 'completed'}
+          placeholder={taskStatus === 'blocked' ? 'Describe what is blocking this task (one per line)' : 'Optional blockers (one per line)'}
+          onChange={(event) => setProgressBlockers(event.target.value)}
+        />
+        <div>
+          <Button type="submit" disabled={selectedTask.status === 'completed'}>
+            {selectedTask.status === 'completed' ? 'Completed' : 'Save progress'}
+          </Button>
+        </div>
       </form>
 
       <form className="ax-stack" onSubmit={saveDelay}>
@@ -976,18 +1265,117 @@ export function TimelinePage() {
 }
 
 export function ReportsPage() {
-  const { report, sessionName, employees, schedule } = useWorkspace()
+  const { report, sessionName, employees, schedule, alerts, alertSummary, runMonitoring, acknowledgeAlert } = useWorkspace()
+  const [alertFilter, setAlertFilter] = useState<'active' | 'acknowledged' | 'resolved' | 'all'>('active')
+  const [checkingAlerts, setCheckingAlerts] = useState(false)
+  const [ackingId, setAckingId] = useState<string | null>(null)
   if (!sessionName) return <NoSession detail="Reports are generated from the management session." />
   if (!report) return <EmptyState title="No report" message="This session did not return a management report." />
   const management = report.management_report
   const insights = report.insights
   const risks = report.planning_report?.risk_analysis?.risks ?? []
+  const filteredAlerts = alertFilter === 'all' ? alerts : alerts.filter((a) => a.status === alertFilter)
+
+  async function handleRunMonitoring() {
+    setCheckingAlerts(true)
+    try {
+      await runMonitoring()
+    } finally {
+      setCheckingAlerts(false)
+    }
+  }
+
+  async function handleAcknowledge(alertId: string) {
+    setAckingId(alertId)
+    try {
+      await acknowledgeAlert(alertId)
+    } finally {
+      setAckingId(null)
+    }
+  }
+
   return (
-    <div className="ax-card-grid">
+    <div className="ax-stack">
+      <Card className="ax-stack">
+        <div className="ax-spread">
+          <div>
+            <h2>Monitoring & early warnings</h2>
+            <p className="ax-hint">
+              {alertSummary
+                ? `${alertSummary.active} active · ${alertSummary.acknowledged} acknowledged · ${alertSummary.resolved} resolved`
+                : 'Deterministic alerts derived from task progress, dependencies, schedule, and team capacity.'}
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {(['active', 'acknowledged', 'resolved', 'all'] as const).map((tab) => (
+              <Button
+                key={tab}
+                type="button"
+                variant={alertFilter === tab ? 'primary' : 'ghost'}
+                size="sm"
+                onClick={() => setAlertFilter(tab)}
+              >
+                {tab.charAt(0).toUpperCase() + tab.slice(1)}
+              </Button>
+            ))}
+            <Button type="button" variant="secondary" size="sm" onClick={handleRunMonitoring} disabled={checkingAlerts}>
+              {checkingAlerts ? 'Checking…' : 'Run monitoring check'}
+            </Button>
+          </div>
+        </div>
+        {filteredAlerts.length === 0 ? (
+          <p className="ax-hint">No {alertFilter === 'all' ? '' : `${alertFilter} `}alerts detected.</p>
+        ) : (
+          <div className="ax-stack" style={{ gap: 10 }}>
+            {filteredAlerts.map((alert) => (
+              <div
+                key={alert.alert_id}
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  border: '1px solid var(--ax-border, rgba(160,182,230,0.22))',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  gap: 12,
+                }}
+              >
+                <div style={{ flex: 1 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <StatusBadge label={alert.severity.toUpperCase()} />
+                    <StatusBadge label={alert.status} />
+                    <strong>{alert.title}</strong>
+                  </div>
+                  <p className="ax-hint" style={{ marginTop: 4 }}>{alert.description}</p>
+                  <p className="ax-hint" style={{ marginTop: 4, fontSize: '0.78rem' }}>
+                    {alert.task_id != null ? `Task T${alert.task_id}${alert.task_title ? ` (${alert.task_title})` : ''}` : 'Project-wide'}
+                    {alert.employee_name ? ` · Member: ${alert.employee_name}` : ''}
+                    {` · Detected ${formatWhen(alert.detected_at)}`}
+                    {alert.acknowledged_at ? ` · Acknowledged ${formatWhen(alert.acknowledged_at)}` : ''}
+                    {alert.resolved_at ? ` · Resolved ${formatWhen(alert.resolved_at)}` : ''}
+                  </p>
+                </div>
+                {alert.status === 'active' && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={ackingId === alert.alert_id}
+                    onClick={() => handleAcknowledge(alert.alert_id)}
+                  >
+                    {ackingId === alert.alert_id ? 'Saving…' : 'Acknowledge'}
+                  </Button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <div className="ax-card-grid">
       <Card className="ax-stack">
         <h2>{management.project_name}</h2>
         <p className="ax-hint">
-          {management.progress.completed_tasks} completed · {management.progress.in_progress_tasks} in progress · {management.progress.blocked_tasks} blocked · {management.progress.pending_tasks} pending
+          {Math.round(management.progress.overall_progress_percent ?? 0)}% weighted progress · {management.progress.completed_tasks} completed · {management.progress.in_progress_tasks} in progress · {management.progress.blocked_tasks} blocked · {management.progress.pending_tasks} pending
         </p>
         <ul className="ax-list">
           {management.recommendations.length === 0 && <li>No recommendations returned.</li>}
@@ -1047,6 +1435,7 @@ export function ReportsPage() {
           {risks.map((risk) => <li key={risk.title}>{risk.severity}: {risk.title} — {risk.mitigation}</li>)}
         </ul>
       </Card>
+    </div>
     </div>
   )
 }

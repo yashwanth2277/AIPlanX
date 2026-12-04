@@ -1,10 +1,12 @@
 import json
 import logging
+import math
 
 from pydantic import ValidationError
 
 from schemas.project_plan import ProjectPlan
 from utils.groq_client import LazyChatGroq
+from utils.plan_validator import PlanValidationError, validate_project_plan
 
 logger = logging.getLogger(__name__)
 
@@ -70,8 +72,23 @@ def _fix_total_hours(raw: dict) -> dict:
     Pydantic construction avoids a ValidationError that would otherwise prevent
     the otherwise valid plan from being used.
     """
-    tasks = raw.get("tasks") or []
-    actual_total = sum(float(task.get("estimated_hours", 0)) for task in tasks)
+    if not isinstance(raw, dict):
+        return raw
+    tasks = raw.get("tasks")
+    if not isinstance(tasks, list) or not tasks:
+        return raw
+    actual_total = 0.0
+    for task in tasks:
+        if not isinstance(task, dict):
+            return raw
+        hours = task.get("estimated_hours")
+        if (
+            isinstance(hours, bool)
+            or not isinstance(hours, (int, float))
+            or not math.isfinite(hours)
+        ):
+            return raw
+        actual_total += float(hours)
     if actual_total > 0:
         raw["total_estimated_hours"] = actual_total
     return raw
@@ -117,7 +134,7 @@ def create_project_plan(project_description: str, *, max_retries: int = 2) -> Pr
 
         # Support mocks that return a fully-constructed Pydantic model directly.
         if isinstance(raw, ProjectPlan):
-            return raw
+            return validate_project_plan(raw)
 
         if not isinstance(raw, dict):
             last_error = ValueError(f"Expected dict from LLM, got {type(raw).__name__}")
@@ -127,9 +144,9 @@ def create_project_plan(project_description: str, *, max_retries: int = 2) -> Pr
         raw = _fix_total_hours(raw)
 
         try:
-            plan = ProjectPlan.model_validate(raw)
+            plan = validate_project_plan(raw)
             return plan
-        except (ValidationError, ValueError) as exc:
+        except (PlanValidationError, ValidationError, ValueError) as exc:
             logger.warning(
                 "ProjectPlan validation failed on attempt %d/%d: %s",
                 attempt,

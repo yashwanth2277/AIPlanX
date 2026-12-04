@@ -1,5 +1,9 @@
 
-from pydantic import BaseModel, Field, model_validator
+import math
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+VALID_TASK_PRIORITIES = {"high", "medium", "low"}
 
 
 class Task(BaseModel):
@@ -11,12 +15,69 @@ class Task(BaseModel):
     priority: str
     dependencies: list[int] = Field(default_factory=list)
 
+    @field_validator("task_id", mode="before")
+    @classmethod
+    def validate_task_id(cls, value):
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError(f"Invalid task ID: {value!r} (must be a positive integer)")
+        return value
+
+    @field_validator("title", "description", mode="before")
+    @classmethod
+    def validate_non_empty_text(cls, value, info):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Task {info.field_name} cannot be empty")
+        return value.strip()
+
+    @field_validator("estimated_hours", mode="before")
+    @classmethod
+    def validate_estimated_hours(cls, value):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0
+        ):
+            raise ValueError(
+                f"Task has invalid estimated hours: {value!r} (must be a finite positive number)"
+            )
+        return float(value)
+
+    @field_validator("priority", mode="before")
+    @classmethod
+    def validate_priority(cls, value):
+        if (
+            not isinstance(value, str)
+            or not value.strip()
+            or value.strip().casefold() not in VALID_TASK_PRIORITIES
+        ):
+            raise ValueError(
+                f"Task has an unsupported priority value: {value!r} (expected High, Medium, or Low)"
+            )
+        return value.strip()
+
+    @field_validator("dependencies", mode="before")
+    @classmethod
+    def validate_dependencies_list(cls, value):
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise ValueError("dependencies must be a list of task IDs")
+        seen: set[int] = set()
+        for dep in value:
+            if isinstance(dep, bool) or not isinstance(dep, int) or dep <= 0:
+                raise ValueError(f"Invalid dependency task ID: {dep!r}")
+            if dep in seen:
+                raise ValueError(f"Duplicate dependency reference: T{dep}")
+            seen.add(dep)
+        return value
+
     @model_validator(mode="after")
     def validate_required_skills(self):
         self.required_skills = [
             skill.strip()
             for skill in self.required_skills
-            if skill.strip()
+            if isinstance(skill, str) and skill.strip()
         ]
 
         if not self.required_skills:
@@ -34,12 +95,36 @@ class ProjectPlan(BaseModel):
     tasks: list[Task] = Field(min_length=1)
     risks: list[str] = Field(default_factory=list)
 
+    @field_validator("project_name", "project_summary", mode="before")
+    @classmethod
+    def validate_project_text(cls, value, info):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{info.field_name} cannot be empty")
+        return value.strip()
+
+    @field_validator("total_estimated_hours", mode="before")
+    @classmethod
+    def validate_finite_total_hours(cls, value):
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0
+        ):
+            raise ValueError(
+                f"Invalid total_estimated_hours: {value!r} (must be a finite positive number)"
+            )
+        return float(value)
+
     @model_validator(mode="after")
     def validate_unique_task_ids(self):
-        task_ids = [task.task_id for task in self.tasks]
-
-        if len(task_ids) != len(set(task_ids)):
-            raise ValueError("Task IDs must be unique")
+        seen: set[int] = set()
+        for task in self.tasks:
+            if task.task_id in seen:
+                raise ValueError(
+                    f"Task IDs must be unique (duplicate task ID: T{task.task_id})"
+                )
+            seen.add(task.task_id)
 
         return self
 
@@ -51,12 +136,12 @@ class ProjectPlan(BaseModel):
             for dependency_id in task.dependencies:
                 if dependency_id == task.task_id:
                     raise ValueError(
-                        f"Task {task.task_id} cannot depend on itself"
+                        f"Task T{task.task_id} cannot depend on itself"
                     )
 
                 if dependency_id not in task_ids:
                     raise ValueError(
-                        f"Task {task.task_id} depends on "
+                        f"Task T{task.task_id} references unknown "
                         f"non-existent task {dependency_id}"
                     )
 
@@ -69,31 +154,37 @@ class ProjectPlan(BaseModel):
             for task in self.tasks
         }
 
-        visited = set()
-        visiting = set()
+        visited: set[int] = set()
+        stack: list[int] = []
+        on_stack: set[int] = set()
 
-        def has_cycle(task_id):
-            if task_id in visiting:
-                return True
-
-            if task_id in visited:
-                return False
-
-            visiting.add(task_id)
+        def find_cycle(task_id: int) -> list[int] | None:
+            visited.add(task_id)
+            stack.append(task_id)
+            on_stack.add(task_id)
 
             for dependency_id in dependencies[task_id]:
-                if has_cycle(dependency_id):
-                    return True
+                if dependency_id in on_stack:
+                    idx = stack.index(dependency_id)
+                    return [*stack[idx:], dependency_id]
+                if dependency_id not in visited:
+                    cycle = find_cycle(dependency_id)
+                    if cycle is not None:
+                        return cycle
 
-            visiting.remove(task_id)
-            visited.add(task_id)
-            return False
+            stack.pop()
+            on_stack.remove(task_id)
+            return None
 
         for task_id in dependencies:
-            if has_cycle(task_id):
-                raise ValueError(
-                    "Task dependencies must not contain a cycle"
-                )
+            if task_id not in visited:
+                cycle = find_cycle(task_id)
+                if cycle is not None:
+                    cycle_str = " -> ".join(f"T{tid}" for tid in cycle)
+                    raise ValueError(
+                        f"Task dependencies must not contain a cycle: "
+                        f"Circular dependency detected: {cycle_str}"
+                    )
 
         return self
 

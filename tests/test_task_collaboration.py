@@ -296,3 +296,80 @@ def test_metrics_not_double_counted_with_multiple_collaborators(demo_client):
     chart = new_overview["chart"]
     for point in chart:
         assert point["planned"] <= 100.0
+
+
+def test_reassignment_preserves_existing_collaborators_in_assignments_and_schedule(
+    demo_client,
+):
+    """Reassigning primary assignee must update only that owner in both
+    management_state.assignments and work_schedule.scheduled_tasks, while keeping collaborators intact."""
+    client, _ = demo_client
+
+    sessions = client.get("/api/sessions").json()["sessions"]
+    session_name = sessions[0]["name"]
+
+    projects = client.get("/api/projects").json()["projects"]
+    proj_id = projects[0]["id"]
+
+    tasks = client.get(f"/api/sessions/{session_name}/tasks").json()["tasks"]
+    task = tasks[0]
+    task_id = task["task_id"]
+    original_primary_id = task["employee_id"]
+    req_skills = task.get("required_skills", ["Python"])
+
+    collab_member = client.post(
+        f"/api/projects/{proj_id}/members",
+        json={
+            "name": "Collab Keeper",
+            "role": "Backend Engineer",
+            "member_type": "employee",
+            "skills": list(set(["Python", "FastAPI", *req_skills])),
+            "allocation_days": 30,
+        },
+    ).json()
+    collab_emp_id = f"TM{collab_member['id']}"
+
+    replacement_member = client.post(
+        f"/api/projects/{proj_id}/members",
+        json={
+            "name": "Replacement Owner",
+            "role": "Senior Engineer",
+            "member_type": "employee",
+            "skills": list(set(["Python", "FastAPI", *req_skills])),
+            "allocation_days": 30,
+        },
+    ).json()
+    replacement_emp_id = f"TM{replacement_member['id']}"
+
+    add_resp = client.post(
+        f"/api/sessions/{session_name}/tasks/{task_id}/collaborators",
+        json={"employee_id": collab_emp_id, "reason": "Pair implementation"},
+    )
+    assert add_resp.status_code == 200, add_resp.json()
+
+    reassign_resp = client.post(
+        f"/api/sessions/{session_name}/tasks/{task_id}/reassign",
+        json={
+            "employee_id": replacement_emp_id,
+            "reason": "Transfer primary ownership",
+        },
+    )
+    assert reassign_resp.status_code == 200, reassign_resp.json()
+
+    session_data = reassign_resp.json()
+    assignment_ids_for_task = [
+        a["employee_id"]
+        for a in session_data["management_state"]["assignments"]
+        if a["task_id"] == task_id
+    ]
+    schedule_ids_for_task = [
+        s["employee_id"]
+        for s in session_data["work_schedule"]["scheduled_tasks"]
+        if s["task_id"] == task_id
+    ]
+
+    assert original_primary_id not in assignment_ids_for_task
+    assert original_primary_id not in schedule_ids_for_task
+    assert set(assignment_ids_for_task) == {replacement_emp_id, collab_emp_id}
+    assert set(schedule_ids_for_task) == {replacement_emp_id, collab_emp_id}
+    assert len(schedule_ids_for_task) == 2
