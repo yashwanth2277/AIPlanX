@@ -1,15 +1,14 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Bot, ChevronDown, ChevronRight, Pencil, Trash2, UserPlus } from 'lucide-react'
-import { api, type Overview, type TaskActivity, type TaskRow, type TeamMember } from '../api'
+import { api, type TaskActivity, type TaskRow, type TeamMember } from '../api'
 import { Banner } from '../components/ui/Banner'
 import { StudioNeuralArtwork } from '../components/ui/AmbientArtwork'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { EmptyState } from '../components/ui/EmptyState'
 import { Input, TextArea } from '../components/ui/Input'
-import { ProgressBar, ProgressRing } from '../components/ui/ProgressBar'
+import { ProgressBar } from '../components/ui/ProgressBar'
 import { Select } from '../components/ui/Select'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { DataTable, Td, Th, Tr } from '../components/ui/Table'
@@ -19,7 +18,15 @@ import { ChatInput } from '../components/ui/ChatInput'
 import { cn } from '../lib/cn'
 import { errorMessage, formatWhen } from '../lib/format'
 import { workspaceBase } from '../navigation'
-import { useTheme } from '../theme/useTheme'
+import {
+  ActualVsPlannedGraph,
+  CompletionVelocityGraph,
+  ProjectProgressGraph,
+  ProjectRiskGraph,
+  ScheduleHealthGauge,
+  TaskStatusDonutGraph,
+  TeamWorkloadGraph,
+} from './DashboardCharts'
 import { AddTeamMemberDialog, DeleteTeamMemberDialog, EditTeamMemberDialog } from './TeamMemberDialogs'
 import { useWorkspace } from './useWorkspace'
 
@@ -27,59 +34,6 @@ function useSection(segment: string): string {
   const { pathname } = useLocation()
   const base = workspaceBase(pathname)
   return base ? `${base}/${segment}` : '/projects'
-}
-
-function usePlotTheme() {
-  const { resolved } = useTheme()
-  if (resolved === 'light') {
-    return {
-      grid: '#E2DDE9',
-      tick: '#746D7E',
-      planned: '#B84B98',
-      actual: '#218B7B',
-      tip: '#FFFFFF',
-      tipLine: '#E2DDE9',
-      tipText: '#241F2D',
-    }
-  }
-  return {
-    grid: '#39304B',
-    tick: '#B8ADC9',
-    planned: '#F06BCB',
-    actual: '#42D6BD',
-    tip: '#1E192B',
-    tipLine: '#39304B',
-    tipText: '#FAF7FF',
-  }
-}
-
-function ProgressChart({ overview }: { overview: Overview }) {
-  const plot = usePlotTheme()
-  const gradientId = useId().replace(/:/g, '')
-  return (
-    <div className="ax-chart">
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={overview.chart} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
-          <defs>
-            <linearGradient id={`${gradientId}-planned`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={plot.planned} stopOpacity={0.28} />
-              <stop offset="100%" stopColor={plot.planned} stopOpacity={0} />
-            </linearGradient>
-            <linearGradient id={`${gradientId}-actual`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={plot.actual} stopOpacity={0.28} />
-              <stop offset="100%" stopColor={plot.actual} stopOpacity={0} />
-            </linearGradient>
-          </defs>
-          <CartesianGrid stroke={plot.grid} strokeDasharray="3 5" vertical={false} />
-          <XAxis dataKey="week" axisLine={false} tickLine={false} tick={{ fill: plot.tick, fontSize: 11 }} />
-          <YAxis axisLine={false} tickLine={false} tick={{ fill: plot.tick, fontSize: 11 }} tickFormatter={(value) => `${value}%`} />
-          <Tooltip contentStyle={{ background: plot.tip, border: `1px solid ${plot.tipLine}`, borderRadius: 10, color: plot.tipText, fontSize: 12 }} />
-          <Area type="monotone" dataKey="planned" name="Planned" stroke={plot.planned} strokeWidth={2} fill={`url(#${gradientId}-planned)`} />
-          <Area type="monotone" dataKey="actual" name="Actual" stroke={plot.actual} strokeWidth={2.5} fill={`url(#${gradientId}-actual)`} />
-        </AreaChart>
-      </ResponsiveContainer>
-    </div>
-  )
 }
 
 function NoSession({ detail }: { detail: string }) {
@@ -95,7 +49,7 @@ function NoSession({ detail }: { detail: string }) {
 }
 
 export function OverviewPage() {
-  const { overview, sessionName, alerts, alertSummary, milestoneSummary, tasks, selectTask } = useWorkspace()
+  const { overview, sessionName, alerts, alertSummary, milestoneSummary, tasks, report, selectTask } = useWorkspace()
   const navigate = useNavigate()
   const tasksPath = useSection('tasks')
   const milestonesPath = useSection('milestones')
@@ -110,7 +64,6 @@ export function OverviewPage() {
 
   const progress = overview.progress
   const scheduleSummary = overview.schedule_summary
-  const teamWorkload = overview.team_workload
   const monitoring = alertSummary ?? overview.monitoring
   const mSummary = milestoneSummary ?? overview.milestones_summary
   const activeAlerts = alerts.filter((item) => item.status === 'active')
@@ -127,7 +80,7 @@ export function OverviewPage() {
 
   return (
     <div className="ax-stack">
-      {/* 1. Project summary & operational progress */}
+      {/* 1. Project summary */}
       <Card>
         <div className="ax-spread">
           <div style={{ minWidth: 0, flex: 1 }}>
@@ -166,9 +119,9 @@ export function OverviewPage() {
               </span>
             </p>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-            <ProgressRing value={progress.overall_percent} label="Project progress" />
-            <span className="ax-hint">{progress.completed}/{progress.total_tasks} tasks</span>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', flexShrink: 0 }}>
+            <Link to={tasksPath} className="ax-btn ax-btn-secondary ax-btn-sm">Tasks</Link>
+            <Link to={timelinePath} className="ax-btn ax-btn-ghost ax-btn-sm">Timeline</Link>
           </div>
         </div>
       </Card>
@@ -224,145 +177,74 @@ export function OverviewPage() {
         </Card>
       )}
 
-      {/* 4. Progress chart & Schedule health */}
-      <div className="ax-split">
-        <Card>
-          <div className="ax-spread">
-            <div>
-              <h2>Planned vs actual progress</h2>
-              <p className="ax-hint">
-                Hour-weighted completion across scheduled weeks
-                {scheduleSummary ? ` · ${scheduleSummary.scheduled_task_count} scheduled, ${scheduleSummary.unscheduled_task_count} unscheduled` : ''}.
-              </p>
-            </div>
-            <Link to={timelinePath} className="ax-btn ax-btn-ghost ax-btn-sm">Timeline</Link>
-          </div>
-          {overview.chart.length === 0 ? <p className="ax-hint" style={{ marginTop: 12 }}>No weekly progress series is stored for this session.</p> : <ProgressChart overview={overview} />}
-        </Card>
+      {/* 4. Redesigned Core Graphs: Project Progress Landscape, Actual vs Planned & Schedule Health Gauge */}
+      <div className="ax-analytics-stack">
+        <ProjectProgressGraph overview={overview} tasks={tasks} />
 
-        <Card className="ax-stack">
-          <div className="ax-spread">
-            <h2>Schedule health</h2>
-            <Link to={reportsPath} className="ax-btn ax-btn-ghost ax-btn-sm">Health report</Link>
-          </div>
-          <ProgressBar value={overview.health.schedule} label="Schedule adherence" />
-          <ProgressBar value={overview.health.delivery} label="Weighted delivery" />
-          <ProgressBar value={overview.health.resources} label="Assignment coverage" />
-          {scheduleSummary && (
-            <div className="ax-stack" style={{ gap: 6, paddingTop: 8, borderTop: '1px solid var(--ax-line)' }}>
-              <span className="ax-kicker">Upcoming & delayed</span>
-              {scheduleSummary.delayed_tasks.length > 0 ? (
-                scheduleSummary.delayed_tasks.slice(0, 2).map((d) => (
-                  <button
-                    key={`delay-${d.task_id}`}
-                    type="button"
-                    className="ax-row-button"
-                    style={{ fontSize: '0.82rem', fontWeight: 500 }}
-                    onClick={() => openTaskInWorkspace(d.task_id)}
-                  >
-                    <strong>{d.title}</strong> · <span className="ax-hint">{d.delay_hours > 0 ? `+${d.delay_hours}h delay` : `${d.actual_hours_spent}/${d.estimated_hours}h`} ({d.due})</span>
-                  </button>
-                ))
-              ) : scheduleSummary.upcoming_tasks.length > 0 ? (
-                scheduleSummary.upcoming_tasks.slice(0, 3).map((u) => (
-                  <button
-                    key={`up-${u.task_id}`}
-                    type="button"
-                    className="ax-row-button"
-                    style={{ fontSize: '0.82rem', fontWeight: 500 }}
-                    onClick={() => openTaskInWorkspace(u.task_id)}
-                  >
-                    <strong>{u.title}</strong> · <span className="ax-hint">W{u.start_week}–W{u.completion_week} · {u.owner}</span>
-                  </button>
-                ))
-              ) : (
-                <p className="ax-hint">All scheduled tasks are completed.</p>
-              )}
-            </div>
-          )}
-        </Card>
+        <div className="ax-split" style={{ marginTop: 0 }}>
+          <ActualVsPlannedGraph overview={overview} timelineLink={timelinePath} />
+          <ScheduleHealthGauge
+            overview={overview}
+            reportsLink={reportsPath}
+            onOpenTask={openTaskInWorkspace}
+          />
+        </div>
+
+        {/* 5. New Interactive Analytics: Task Status Donut & Team Workload Spectrum */}
+        <div className="ax-grid-2">
+          <TaskStatusDonutGraph tasks={tasks} onOpenTask={openTaskInWorkspace} />
+          <TeamWorkloadGraph
+            overview={overview}
+            tasks={tasks}
+            teamLink={teamPath}
+            onOpenTask={openTaskInWorkspace}
+          />
+        </div>
+
+        {/* 6. New Interactive Analytics: Live Risk Pulse & Completion Velocity */}
+        <div className="ax-grid-2">
+          <ProjectRiskGraph
+            alerts={alerts}
+            report={report}
+            reportsLink={reportsPath}
+            onOpenTask={openTaskInWorkspace}
+          />
+          <CompletionVelocityGraph tasks={tasks} />
+        </div>
       </div>
 
-      {/* 5. Team workload & Key tasks */}
-      <div className="ax-grid-2">
-        <Card className="ax-stack">
-          <div className="ax-spread">
-            <div>
-              <h2>Team workload</h2>
-              <p className="ax-hint">
-                {teamWorkload && teamWorkload.members.length > 0
-                  ? `${teamWorkload.members.length} members · ${teamWorkload.overloaded_count} overloaded${teamWorkload.imbalance_detected ? ' · Imbalance detected' : ''}`
-                  : 'Scheduled hours vs. available capacity across the project horizon.'}
-              </p>
-            </div>
-            <Link to={teamPath} className="ax-btn ax-btn-ghost ax-btn-sm">Manage team</Link>
+      {/* 7. Key tasks */}
+      <Card className="ax-stack">
+        <div className="ax-spread">
+          <div>
+            <h2>Key tasks</h2>
+            <p className="ax-hint">Blocked, delayed, and priority work. Click any task to open it.</p>
           </div>
-
-          {teamWorkload?.imbalance_detected && teamWorkload.imbalance_detail && (
-            <p className="ax-hint" style={{ color: 'var(--ax-warning)' }}>
-              {teamWorkload.imbalance_detail}
-            </p>
-          )}
-
-          {!teamWorkload || teamWorkload.members.length === 0 ? (
-            <p className="ax-hint">No team workload data available for this session.</p>
-          ) : (
-            <div>
-              {teamWorkload.members.slice(0, 6).map((member) => {
-                const util = member.utilization_percent ?? 0
-                return (
-                  <div key={member.employee_id} className="ax-dash-row">
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <strong style={{ fontSize: '0.88rem' }}>{member.employee_name}</strong>
-                        {member.overloaded && <StatusBadge label={`Overloaded (W${member.overloaded_weeks.join(', W')})`} />}
-                      </div>
-                      <p className="ax-hint">
-                        {member.role} · {member.assigned_tasks} task{member.assigned_tasks === 1 ? '' : 's'} · {member.scheduled_hours}h / {member.capacity_hours}h capacity
-                      </p>
-                    </div>
-                    <span className="ax-hint" style={{ fontWeight: 700, flexShrink: 0 }}>
-                      {member.utilization_percent != null ? `${Math.round(util)}%` : 'Unavailable'}
-                    </span>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </Card>
-
-        <Card className="ax-stack">
-          <div className="ax-spread">
-            <div>
-              <h2>Key tasks</h2>
-              <p className="ax-hint">Blocked, delayed, and priority work. Click any task to open it.</p>
-            </div>
-            <Link to={tasksPath} className="ax-btn ax-btn-ghost ax-btn-sm">View all tasks</Link>
-          </div>
-          {overview.priority_tasks.length === 0 ? <p className="ax-hint">No tasks recorded.</p> : (
-            <DataTable>
-              <thead><tr><Th>Task</Th><Th>Owner</Th><Th>Status</Th><Th>Progress</Th><Th>Due</Th></tr></thead>
-              <tbody>
-                {overview.priority_tasks.map((task) => (
-                  <Tr key={task.task_id} data-clickable onClick={() => openTaskInWorkspace(task.task_id)}>
-                    <Td>
-                      <strong>{task.title}</strong>
-                      <p className="ax-hint">
-                        {task.priority} priority
-                        {task.delay_hours && task.delay_hours > 0 ? ` · +${task.delay_hours}h delay` : ''}
-                      </p>
-                    </Td>
-                    <Td>{task.owner}</Td>
-                    <Td><StatusBadge label={task.status} /></Td>
-                    <Td>{Math.round(task.progress)}%</Td>
-                    <Td>{task.due}</Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </DataTable>
-          )}
-        </Card>
-      </div>
+          <Link to={tasksPath} className="ax-btn ax-btn-ghost ax-btn-sm">View all tasks</Link>
+        </div>
+        {overview.priority_tasks.length === 0 ? <p className="ax-hint">No tasks recorded.</p> : (
+          <DataTable>
+            <thead><tr><Th>Task</Th><Th>Owner</Th><Th>Status</Th><Th>Progress</Th><Th>Due</Th></tr></thead>
+            <tbody>
+              {overview.priority_tasks.map((task) => (
+                <Tr key={task.task_id} data-clickable onClick={() => openTaskInWorkspace(task.task_id)}>
+                  <Td>
+                    <strong>{task.title}</strong>
+                    <p className="ax-hint">
+                      {task.priority} priority
+                      {task.delay_hours && task.delay_hours > 0 ? ` · +${task.delay_hours}h delay` : ''}
+                    </p>
+                  </Td>
+                  <Td>{task.owner}</Td>
+                  <Td><StatusBadge label={task.status} /></Td>
+                  <Td>{Math.round(task.progress)}%</Td>
+                  <Td>{task.due}</Td>
+                </Tr>
+              ))}
+            </tbody>
+          </DataTable>
+        )}
+      </Card>
 
       {/* 6. Recent activity */}
       <Card>
@@ -1200,8 +1082,8 @@ export function TimelinePage() {
       <Card>
         <h2>Progress</h2>
         <ProgressBar value={overview.progress.overall_percent} label="Overall" />
-        {overview.chart.length === 0 ? <p className="ax-hint">No weekly series is stored.</p> : <ProgressChart overview={overview} />}
       </Card>
+      <ActualVsPlannedGraph overview={overview} />
       <Card>
         <h2>Scheduled weeks</h2>
         {schedule.length === 0 ? <p className="ax-hint">No scheduled tasks were returned for this session.</p> : (
