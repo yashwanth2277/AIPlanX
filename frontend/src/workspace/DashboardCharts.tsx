@@ -71,21 +71,21 @@ function usePlotTheme(): PlotPalette {
   return useMemo(() => {
     if (resolved === 'light') {
       return {
-        grid: '#E2DDE9',
-        axis: '#746D7E',
-        ink: '#241F2D',
-        muted: '#746D7E',
+        grid: '#E9E1F2',
+        axis: '#756C80',
+        ink: '#241D2D',
+        muted: '#756C80',
         surface: '#FFFFFF',
-        raised: '#F0EDF5',
-        border: '#E2DDE9',
-        violet: '#7048C8',
-        lavender: '#5C38B0',
-        blue: '#3479C8',
-        magenta: '#B84B98',
-        teal: '#218B7B',
-        mint: '#287C55',
-        gold: '#98702D',
-        coral: '#CB5752',
+        raised: '#F6F1FB',
+        border: '#E9E1F2',
+        violet: '#8D5CF6',
+        lavender: '#CBB0FF',
+        blue: '#4696F2',
+        magenta: '#D957B5',
+        teal: '#2BB8A0',
+        mint: '#49BD7E',
+        gold: '#D69E3E',
+        coral: '#E86864',
       }
     }
     return {
