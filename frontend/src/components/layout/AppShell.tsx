@@ -1,4 +1,5 @@
 import { Outlet, useLocation } from 'react-router-dom'
+import { WorkspaceAmbientBackdrop } from '../ui/AmbientArtwork'
 import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
 import { useShell } from './useShell'
@@ -13,6 +14,7 @@ export function AppShell() {
       {mobileOpen && <button type="button" className="ax-overlay" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}
       <Sidebar />
       <div className="ax-main">
+        <WorkspaceAmbientBackdrop />
         <TopBar />
         <main id="main" className="ax-content">
           <div key={location.pathname} className="ax-page-enter">

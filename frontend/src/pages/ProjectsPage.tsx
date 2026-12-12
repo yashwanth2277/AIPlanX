@@ -127,6 +127,7 @@ export function ProjectsPage() {
       {!loading && error && <ErrorState message={error} onRetry={() => setReloadKey((value) => value + 1)} />}
       {!loading && !error && cards.length === 0 && (
         <EmptyState
+          illustration="projects"
           title="No projects yet"
           message="Get started by creating your first project, or run a planning job in the Planning Studio."
           action={<Button onClick={() => setDialogOpen(true)}><FolderPlus size={16} /> New project</Button>}
@@ -134,6 +135,7 @@ export function ProjectsPage() {
       )}
       {!loading && !error && cards.length > 0 && visible.length === 0 && (
         <EmptyState
+          illustration="projects"
           title="No matching projects"
           message="Nothing matches this name, status, and sort together. Clear the search or choose All Projects."
           action={<Button variant="secondary" onClick={() => { setSearch(''); setStatus('all') }}>Clear filters</Button>}

@@ -4,6 +4,7 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YA
 import { Bot, ChevronDown, ChevronRight, Pencil, Trash2, UserPlus } from 'lucide-react'
 import { api, type Overview, type TaskActivity, type TaskRow, type TeamMember } from '../api'
 import { Banner } from '../components/ui/Banner'
+import { StudioNeuralArtwork } from '../components/ui/AmbientArtwork'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { EmptyState } from '../components/ui/EmptyState'
@@ -32,23 +33,23 @@ function usePlotTheme() {
   const { resolved } = useTheme()
   if (resolved === 'light') {
     return {
-      grid: '#e1e7f2',
-      tick: '#4d5b78',
-      planned: '#6844e8',
-      actual: '#0d7354',
-      tip: '#ffffff',
-      tipLine: '#e1e7f2',
-      tipText: '#12192d',
+      grid: '#E2DDE9',
+      tick: '#746D7E',
+      planned: '#B84B98',
+      actual: '#218B7B',
+      tip: '#FFFFFF',
+      tipLine: '#E2DDE9',
+      tipText: '#241F2D',
     }
   }
   return {
-    grid: 'rgba(160,182,230,0.25)',
-    tick: '#a9b6d0',
-    planned: '#b69cff',
-    actual: '#5dceab',
-    tip: '#0e1730',
-    tipLine: 'rgba(160,182,230,0.3)',
-    tipText: '#e8eefc',
+    grid: '#39304B',
+    tick: '#B8ADC9',
+    planned: '#F06BCB',
+    actual: '#42D6BD',
+    tip: '#1E192B',
+    tipLine: '#39304B',
+    tipText: '#FAF7FF',
   }
 }
 
@@ -85,6 +86,7 @@ function NoSession({ detail }: { detail: string }) {
   const studio = useSection('studio')
   return (
     <EmptyState
+      illustration="neural"
       title="No management session"
       message={detail}
       action={<Link to={studio} className="ax-btn ax-btn-primary">Open AI Planning Studio</Link>}
@@ -407,7 +409,8 @@ export function OverviewPage() {
 export function StudioPage() {
   const { planDescription, planSessionName, planJob, planning, setPlanDescription, setPlanSessionName, startPlan } = useWorkspace()
   return (
-    <Card>
+    <Card className="ax-studio-card">
+      <StudioNeuralArtwork />
       <h2>Generate a project plan</h2>
       <p className="ax-hint">This runs the existing planning job, stores the report, and can open a management session. It is separate from naming a project.</p>
       <form className="ax-stack" style={{ marginTop: 14 }} onSubmit={startPlan}>
@@ -1270,7 +1273,7 @@ export function ReportsPage() {
   const [checkingAlerts, setCheckingAlerts] = useState(false)
   const [ackingId, setAckingId] = useState<string | null>(null)
   if (!sessionName) return <NoSession detail="Reports are generated from the management session." />
-  if (!report) return <EmptyState title="No report" message="This session did not return a management report." />
+  if (!report) return <EmptyState illustration="reports" title="No report" message="This session did not return a management report." />
   const management = report.management_report
   const insights = report.insights
   const risks = report.planning_report?.risk_analysis?.risks ?? []
@@ -1574,9 +1577,9 @@ export function ActivityPage() {
 
   if (!sessionName) return <NoSession detail="Activity history is the task updates recorded on the management session." />
   if (loading) return <p className="ax-spinner"><span className="ax-spinner-dot" /> Loading activity</p>
-  if (failed) return <EmptyState title="Activity unavailable" message={failed} />
+  if (failed) return <EmptyState illustration="reports" title="Activity unavailable" message={failed} />
   const recorded = rows.filter((row) => row.activities.length > 0 || row.error)
-  if (recorded.length === 0) return <EmptyState title="No activity yet" message="No task updates have been recorded for this session." />
+  if (recorded.length === 0) return <EmptyState illustration="reports" title="No activity yet" message="No task updates have been recorded for this session." />
   return (
     <div className="ax-stack">
       {recorded.map((row) => (

@@ -67,6 +67,7 @@ export function TeamDirectoryPage() {
 export function NotificationsPage() {
   return (
     <EmptyState
+      illustration="reports"
       title="No notification service"
       message="AIPlanX does not have a notifications API. Alerts are not stored for this browser, so this inbox stays empty until that service exists."
     />

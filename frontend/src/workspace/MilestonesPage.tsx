@@ -170,6 +170,7 @@ export function MilestonesPage() {
   if (!sessionName || !overview) {
     return (
       <EmptyState
+        illustration="neural"
         title="No management session"
         message="Generate a project plan first to define milestones and track deliverables."
         action={<Link to={studioPath} className="ax-btn ax-btn-primary">Open AI Planning Studio</Link>}
@@ -496,6 +497,7 @@ export function MilestonesPage() {
         {filteredMilestones.length === 0 ? (
           <EmptyState
             icon={Flag}
+            illustration="milestones"
             title={milestones.length === 0 ? 'No milestones defined yet' : 'No milestones match this filter'}
             message={
               milestones.length === 0
@@ -708,6 +710,7 @@ export function MilestonesPage() {
         {filteredDeliverables.length === 0 ? (
           <EmptyState
             icon={PackageCheck}
+            illustration="milestones"
             title={deliverables.length === 0 ? 'No deliverables tracked yet' : 'No deliverables match this filter'}
             message={
               deliverables.length === 0
